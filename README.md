@@ -52,6 +52,10 @@ FSR needs a graphics card with Direct3D feature level 11.1 (NVIDIA GeForce GTX 9
 
 To cap the frame rate, set `battle_fps_limit` (battles and the menus, the main menu included) and `campaign_fps_limit` (the campaign map) under `[fps]` in `s2prof.ini` to the frames a second you want (for example 60) and restart the game. 0, the default, is no cap. An older `s2prof.ini` with `fps_limit` still works: it caps both.
 
+### Custom Unit Detail
+
+Unit Detail, in the main menu's graphics options, has a new choice: Custom. It is Ultra, but soldiers stay 3D farther away, which can lower the frame rate. Set its distances under `[unit_detail]` in `s2prof.ini`. `corpse_despawn_time`, in the same place, sets how long dead soldiers stay at any Unit Detail. Restart the game after a change.
+
 ## Hotkeys
 
 You don't need any hotkeys to play. Most are for comparing the game with the fixes off and on.

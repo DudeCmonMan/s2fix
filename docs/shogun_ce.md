@@ -17,6 +17,12 @@ fixes\           one DLL per fix
 
 The game loads `d3d11.dll` as it starts its renderer. It loads `s2prof.dll`, which holds the game's device creation until the fixes are installed. If s2fix is loaded later (injected while the game runs), a message says that some fixes are off for that session.
 
+## Custom Unit Detail
+
+Unit Detail, in the main menu's graphics options, has a new choice after Ultra: Custom. It is Ultra with your own distances. By default, soldiers stay 3D twice as far as at Ultra, which can lower the frame rate. Set the distances under `[unit_detail]` in `s2prof.ini`. When the camera's view is narrow, the game makes these distances longer, also at Ultra.
+
+Custom only shows up if the game offers Ultra. The game keeps your choice for the next start. Without s2fix, a saved Custom goes back to the game's default.
+
 ## Settings (`s2prof.ini`)
 
 Settings marked "at start" apply when the game starts. The hotkeys don't switch those.
@@ -29,6 +35,12 @@ Settings marked "at start" apply when the game starts. The hotkeys don't switch 
 | `[fps] battle_fps_limit` | 0 | at start: caps the frame rate in battles and the menus, the main menu included, at this many frames a second, a whole number; 0 is no cap. The debug report runs uncapped |
 | `[fps] campaign_fps_limit` | 0 | at start: the same on the campaign map |
 | `[fps] fps_limit` | none | older `s2prof.ini` files only: both caps, where `battle_fps_limit` or `campaign_fps_limit` isn't set |
+| `[unit_detail] custom_shared_pose_distance` | 50 | at start, for Custom: soldiers move on their own up to this many metres, then share animations (Ultra: 50) |
+| `[unit_detail] custom_variant_model_distance` | 100 | at start, for Custom: soldiers have their own look (variant) up to this many metres (Ultra: 100) |
+| `[unit_detail] custom_sprite_distance` | 200 | at start, for Custom: soldiers are flat sprites past this many metres; some turn sooner (Ultra: 100) |
+| `[unit_detail] custom_large_sprite_distance` | 300 | at start, for Custom: the same for large models (Ultra: 150) |
+| `[unit_detail] custom_facial_animation_distance` | 10 | at start, for Custom: faces move up to this many metres (Ultra: 10) |
+| `[unit_detail] corpse_despawn_time` | auto | at start: how many seconds dead soldiers stay, at any Unit Detail; 0 is all battle, `auto` is the game's own time (30 at Low, 60 at Medium, all battle at High, Ultra and Custom) |
 | `[campthrottle] hz` | 30 | at start: how many times a second each of your settlements on the campaign map checks whether it can build something; a whole number, 1 or more (anything else keeps 30). Lower gives more frames on a large empire, and the answer can be up to that fraction of a second old. 0 turns this off and checks every frame, as the game does |
 | `[camplabels] hz` | 30 | at start: how many times a second the label of each of your settlements on the campaign map checks whether a rebellion is imminent while the camera moves; a whole number, 1 or more (anything else keeps 30), and the answer can be up to that fraction of a second old. 0 checks every time, as the game does. Other factions' labels skip the check either way, since the game discards its answer for them |
 | `[s2prof] console` | 0 | 1 opens a window that shows the log live |
@@ -60,6 +72,8 @@ Settings marked "at start" apply when the game starts. The hotkeys don't switch 
 | `cpuplace` | keeps the game's other threads on the main thread's CCD or P-cores, as `[cpu] ccd` sets |
 | `maincore` | gives the main thread the best CPU core and keeps the game's other threads off it |
 | `fpslimit` | a frame rate cap, off by default (`[fps] battle_fps_limit` for battles and the menus, `campaign_fps_limit` for the campaign map): after each frame the game waits for the end of that frame's time slot, and a frame more than one slot late doesn't make the next ones hurry; loading screens aren't held |
+| `unitdetail` | adds Custom to the game's Unit Detail (see "Custom Unit Detail" above) |
+| `corpses` | sets how long dead soldiers stay (`corpse_despawn_time`); off by default |
 
 On the campaign map:
 
