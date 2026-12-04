@@ -56,6 +56,8 @@ static const S2Check fsr_checks[] = {
     {0x14c5470, 0x13d, 0x3381076994d0c427ull, 0, "bone texture fill"},
     {0x13e3500, 0x8, 0xddf118f8f6bc198eull, 1, "texture wrapper getter"},
     {0x2cf740, 0x1367, 0xe445adf8777e7522ull, 0, "entity draw"},
+    {0x898ea0, 0x5a99, 0x3c9079b1ad69cb22ull, 0, "campaign character draw (adds the character's model to the Variant node)"},
+    {0xb87ee0, 0x4f2, 0xc0621ae35bd178f6ull, 0, "campaign animated model draw (adds its model to the Variant node)"},
     {0x14d9900, 0x1b8, 0xfc1e7f3ffa84383bull, 0, "pose list append"},
     {0x14b9180, 0xc87, 0x90cac6518260211full, 0, "variant object emission (its item appends)"},
     {0x14b1ce0, 0x3bd, 0x30858472767f5e54ull, 0, "render item constructor (its world copies)"},

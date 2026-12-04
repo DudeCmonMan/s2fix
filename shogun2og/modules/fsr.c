@@ -177,6 +177,9 @@
 #define TEXTURE_UNMAP_SLOT (0x24 / 4)
 #define MAP_WRITE_DISCARD 4
 #define DRAW_TRACKER_RVA 0x2cf740
+// The campaign map's draws of a character and of its other animated models (thiscall object, 5 arguments, ret 0x14).
+#define CAMPAIGN_CHARACTER_DRAW_RVA 0x898ea0
+#define CAMPAIGN_MODEL_DRAW_RVA 0xb87ee0
 #define BATCH_WORLD_CALL_RVA 0x2b4941
 #define WORLD_MATRIX_RVA 0x50b5d0
 #define BATCH_RVA 0x14bab30
@@ -379,6 +382,7 @@ typedef void(__attribute__((thiscall)) *ResolveFn)(BYTE *view);
 typedef void(__attribute__((thiscall)) *ProjectileDrawFn)(BYTE *view, DWORD model);
 typedef void *(__attribute__((thiscall)) *InstanceDataFn)(BYTE *list, DWORD id);
 typedef void(__attribute__((thiscall)) *DrawTrackerFn)(BYTE *display, BYTE *tracker, BYTE *state, DWORD a3, DWORD a4, DWORD a5, DWORD a6);
+typedef void(__attribute__((thiscall)) *CampaignDrawFn)(BYTE *object, DWORD a1, DWORD a2, DWORD a3, DWORD a4, DWORD a5);
 typedef BYTE *(__attribute__((thiscall)) *WorldMatrixFn)(BYTE *tracker, BYTE *out);
 typedef void(__attribute__((thiscall)) *BatchFn)(BYTE *node, const DWORD *handles, DWORD count, BYTE *pose, BYTE *worlds, BYTE *overrides, const DWORD *groups,
                                                  BYTE *masks, const float *values);
@@ -461,6 +465,8 @@ static const BYTE record_size[] = {0x50, 0x00, 0x00, 0x00}, record_size_wide[] =
 static const BYTE rigid_shader_call[] = {0xe8, 0xe7, 0xb6, 0x00, 0x00}, vtf_shader_call[] = {0xe8, 0x7f, 0xd2, 0x00, 0x00};
 static const BYTE fill_texture_prologue[] = {0x83, 0xec, 0x0c, 0x80, 0xb9, 0xa0, 0x01, 0x00, 0x00, 0x00};
 static const BYTE draw_tracker_prologue[] = {0x55, 0x8b, 0xec, 0x83, 0xe4, 0xf8};
+static const BYTE campaign_character_prologue[] = {0x55, 0x8b, 0xec, 0x83, 0xe4, 0xf0, 0x81, 0xec, 0x18, 0x08, 0x00, 0x00};
+static const BYTE campaign_model_prologue[] = {0x81, 0xec, 0xe0, 0x00, 0x00, 0x00, 0x53};
 static const BYTE batch_world_call[] = {0xe8, 0x8a, 0x6c, 0x25, 0x00};
 static const BYTE imposter_add_prologue[] = {0x56, 0x8b, 0x74, 0x24, 0x0c, 0x57};
 static const BYTE imposter_writer_prologue[] = {0x83, 0xec, 0x4c, 0x8b, 0xc1};
@@ -602,6 +608,7 @@ static ViewPassFn original_alpha_prepass;
 static ClothGatherFn original_cloth_gather;
 static SRWLOCK cloth_lock = SRWLOCK_INIT;
 static DrawTrackerFn original_draw_tracker;
+static CampaignDrawFn original_campaign_character, original_campaign_model;
 static PoseAppendFn original_pose_append;
 static FillTextureFn original_fill_texture;
 static GatherFn original_rigid_gather;
@@ -1290,6 +1297,26 @@ static void __attribute__((thiscall)) draw_tracker_hook(BYTE *display, BYTE *tra
     if (track) context->active = FALSE;
 }
 
+// The campaign map draws its characters and other animated models outside the tracker draw; each object keys its own
+// history.
+static TrackerContext *open_campaign_object(BYTE *object) {
+    TrackerContext *context = fsr_track && fsr_on && fsr_units ? tracker_context() : NULL;
+    if (context) context->active = TRUE, context->tracker = object, context->soldier = NULL;
+    return context;
+}
+
+static void __attribute__((thiscall)) campaign_character_hook(BYTE *character, DWORD a1, DWORD a2, DWORD a3, DWORD a4, DWORD a5) {
+    TrackerContext *context = open_campaign_object(character);
+    original_campaign_character(character, a1, a2, a3, a4, a5);
+    if (context) context->active = FALSE;
+}
+
+static void __attribute__((thiscall)) campaign_model_hook(BYTE *model, DWORD a1, DWORD a2, DWORD a3, DWORD a4, DWORD a5) {
+    TrackerContext *context = open_campaign_object(model);
+    original_campaign_model(model, a1, a2, a3, a4, a5);
+    if (context) context->active = FALSE;
+}
+
 // The batch loop takes each soldier's world in order, then hands the batch its worlds; on main.
 static BYTE *__attribute__((thiscall)) batch_world_hook(BYTE *tracker, BYTE *out) {
     if (batch_recorded < BATCH_SOLDIERS) batch_trackers[batch_recorded] = tracker;
@@ -1905,6 +1932,12 @@ static const char *install_units(void) {
     if (!error)
         error = api->hook(engine + DRAW_TRACKER_RVA, draw_tracker_prologue, sizeof draw_tracker_prologue, (const void *)draw_tracker_hook,
                           (void **)&original_draw_tracker);
+    if (!error)
+        error = api->hook(engine + CAMPAIGN_CHARACTER_DRAW_RVA, campaign_character_prologue, sizeof campaign_character_prologue,
+                          (const void *)campaign_character_hook, (void **)&original_campaign_character);
+    if (!error)
+        error = api->hook(engine + CAMPAIGN_MODEL_DRAW_RVA, campaign_model_prologue, sizeof campaign_model_prologue, (const void *)campaign_model_hook,
+                          (void **)&original_campaign_model);
     if (!error)
         error = api->hook(engine + POSE_APPEND_RVA, pose_append_prologue, sizeof pose_append_prologue, (const void *)pose_append_hook,
                           (void **)&original_pose_append);
