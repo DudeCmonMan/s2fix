@@ -1,5 +1,6 @@
 #define _WIN32_WINNT 0x0A00
 #include "../s2module.h"
+#include "../helpercount.h"
 #include "../spinwait.h"
 #include "../splittrace.h"
 #include "../batchcopy.h"
@@ -559,7 +560,8 @@ __declspec(dllexport) const char *s2_module_main(const S2Api *host) {
     capture_slot = TlsAlloc();
     if (capture_slot == TLS_OUT_OF_INDEXES) return "TlsAlloc failed";
     per_object = (PerObjectFn)(api->engine + PER_OBJECT_RVA);
-    for (int i = 0; i < HELPERS; i++) {
+    int helpers = helper_count(api, L"soldier_worker_threads", HELPERS);
+    for (int i = 0; i < helpers; i++) {
         HANDLE thread = CreateThread(NULL, 0, helper, (LPVOID)(intptr_t)(i + 1), 0, &helper_threads[i]);
         if (!thread) return "CreateThread failed";
         CloseHandle(thread);

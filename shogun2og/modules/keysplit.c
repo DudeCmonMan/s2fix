@@ -1,5 +1,6 @@
 #define _WIN32_WINNT 0x0A00
 #include "../s2module.h"
+#include "../helpercount.h"
 #include "../checks/keysplit.h"
 #include "../earlysort.h"
 #include <stdint.h>
@@ -55,6 +56,7 @@ static const S2Api *api;
 static NodeFn original_keys;
 static NodeFn original_fill;
 static Share shares[HELPERS];
+static int helpers;
 static BYTE *job_node;
 static unsigned int job_csr;
 static const EarlySort *job_sorts;
@@ -163,15 +165,15 @@ static void __attribute__((thiscall)) keys_hook(BYTE *node) {
     if (node[LIST_A_MERGE]) ((NodeFn)(api->engine + LIST_MERGE_RVA))(node + LIST_A_BODY);
     if (node[LIST_C_MERGE]) ((NodeFn)(api->engine + LIST_MERGE_RVA))(node + LIST_C_BODY);
     uint32_t a = *(uint32_t *)(node + LIST_A_COUNT), c = *(uint32_t *)(node + LIST_C_COUNT);
-    for (int k = 0; k < HELPERS; k++)
-        shares[k] = (Share){(uint32_t)((uint64_t)a * k / HELPERS), (uint32_t)((uint64_t)a * (k + 1) / HELPERS), (uint32_t)((uint64_t)c * k / HELPERS),
-                            (uint32_t)((uint64_t)c * (k + 1) / HELPERS)};
+    for (int k = 0; k < helpers; k++)
+        shares[k] = (Share){(uint32_t)((uint64_t)a * k / helpers), (uint32_t)((uint64_t)a * (k + 1) / helpers), (uint32_t)((uint64_t)c * k / helpers),
+                            (uint32_t)((uint64_t)c * (k + 1) / helpers)};
     job_node = node;
     job_csr = _mm_getcsr();
     job_sorts = sorts;
     // Without the engine's own sort of list B its order must stay.
     list_b_waits = sorts && api->engine[RIGID_SORT_RVA];
-    keying = remaining = HELPERS;
+    keying = remaining = helpers;
     InterlockedIncrement(&generation);
     WakeByAddressAll((void *)&generation);
     filling = TRUE;
@@ -221,7 +223,8 @@ __declspec(dllexport) const char *s2_module_main(const S2Api *host) {
     if (mismatch) return mismatch;
     api = host;
     if (!api->main_thread) return "the host is older than this module (no main_thread)";
-    for (int k = 0; k < HELPERS; k++) {
+    helpers = helper_count(api, L"sort_key_worker_threads", HELPERS);
+    for (int k = 0; k < helpers; k++) {
         HANDLE thread = CreateThread(NULL, 0, helper, (LPVOID)(intptr_t)k, 0, NULL);
         if (!thread) return "CreateThread failed";
         CloseHandle(thread);

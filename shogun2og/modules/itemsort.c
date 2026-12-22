@@ -1,5 +1,6 @@
 #define _WIN32_WINNT 0x0A00
 #include "../s2module.h"
+#include "../helpercount.h"
 #pragma GCC diagnostic ignored "-Wunused-function"
 #include "../sortsplit.h"
 #include "../earlysort.h"
@@ -27,6 +28,7 @@ typedef struct {
 
 __declspec(dllexport) volatile ListStats list_stats[LISTS];
 __declspec(dllexport) EarlySort early_sort;
+static int sort_helpers;
 __declspec(dllexport) volatile LONG sort_enabled = 1;
 // Orders list C's ties by instance texture (+0x124): each change of it opens a new instancing group.
 __declspec(dllexport) volatile LONG tie_grouping = 1;
@@ -194,7 +196,7 @@ static void report(BOOL start) {
         if (!split->splits) continue;
         api->log_line("  itemsort %s: %lld sorts split over %d threads, %lld of them with too many keys for it; scanning %.3f ms, keys %.3f, ordering %.3f, "
                       "moving %.3f; verified %lld, %lld differ",
-                      list_names[list], split->splits, SORT_HELPERS + 1, split->fallbacks, split->cycles[PHASE_SCAN] * ms_per_cycle,
+                      list_names[list], split->splits, sort_helpers + 1, split->fallbacks, split->cycles[PHASE_SCAN] * ms_per_cycle,
                       split->cycles[PHASE_KEYS] * ms_per_cycle, split->cycles[PHASE_ORDER] * ms_per_cycle, split->cycles[PHASE_MOVE] * ms_per_cycle,
                       split->verified, split->differing);
     }
@@ -209,7 +211,8 @@ __declspec(dllexport) const char *s2_module_main(const S2Api *host) {
     // All three prologues are checked before any is patched, so a mismatched build is left untouched.
     for (int list = 0; list < LISTS; list++)
         if (!s2_prologue_ready(api->engine + rvas[list], sort_prologue, sizeof sort_prologue)) return "a list sort differs from the analysed build";
-    for (int worker = 1; worker <= SORT_HELPERS; worker++) {
+    sort_helpers = helper_count(api, L"sorting_worker_threads", SORT_HELPERS);
+    for (int worker = 1; worker <= sort_helpers; worker++) {
         HANDLE thread = CreateThread(NULL, HELPER_STACK, helper, (LPVOID)(INT_PTR)worker, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);
         if (!thread) return "CreateThread failed";
         CloseHandle(thread);

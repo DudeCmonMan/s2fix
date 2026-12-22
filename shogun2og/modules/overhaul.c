@@ -1,6 +1,7 @@
 #define _WIN32_WINNT 0x0A00
 #define COBJMACROS
 #include "../s2module.h"
+#include "../helpercount.h"
 #include "../spinwait.h"
 #include "../checks/overhaul.h"
 #include <d3d11.h>
@@ -3032,6 +3033,7 @@ __declspec(dllexport) const char *s2_module_main(const S2Api *s2) {
     api = s2;
     engine = api->engine;
     if (!api->main_thread) return "the host is older than this module (no main_thread)";
+    overhaul_workers = helper_count(api, L"draw_call_worker_threads", overhaul_workers);
     sort_bucket = (SortBucketFn)(engine + SORT_BUCKET_RVA);
     stream_in = (StreamInFn)(engine + STREAM_IN_RVA);
     contexts.slot_marks = calloc(LIBRARY_SIZE / 4, 1);

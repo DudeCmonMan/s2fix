@@ -1,5 +1,6 @@
 #define _WIN32_WINNT 0x0A00
 #include "../s2module.h"
+#include "../helpercount.h"
 #include "../spinwait.h"
 #include "../splittrace.h"
 #include "../checks/walksplit.h"
@@ -379,7 +380,8 @@ __declspec(dllexport) const char *s2_module_main(const S2Api *host) {
     lod_lookup = (LodLookupFn)(api->engine + LOD_LOOKUP_RVA);
     merge = (MergeFn)(api->engine + MERGE_RVA);
     alternate_record = (AlternateRecordFn)(api->engine + ALTERNATE_RECORD_RVA);
-    for (int i = 0; i < HELPERS; i++) {
+    int helpers = helper_count(api, L"unit_list_worker_threads", HELPERS);
+    for (int i = 0; i < helpers; i++) {
         HANDLE thread = CreateThread(NULL, 0, helper, (LPVOID)(intptr_t)(i + 1), 0, NULL);
         if (!thread) return "CreateThread failed";
         CloseHandle(thread);

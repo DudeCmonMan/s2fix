@@ -1,3 +1,4 @@
+#include "../helpercount.h"
 #include "../s2module.h"
 #include "../pathsplit.h"
 #include "../checks/pathsplit.h"
@@ -569,7 +570,8 @@ __declspec(dllexport) const char *s2_module_main(const S2Api *host) {
     call_at(point_search_replacement, 7, api->engine + POINT_SEARCH_RVA, (const void *)point_search);
     call_at(crossing_call_replacement, 0, api->engine + CROSSING_CALL_RVA, lane_crossing_tests[0]);
     make_step(edge_step_replacement, api->engine + EDGE_STEP_RVA, api->engine + EDGE_LOOP_RVA, lane_next_triangles[0]);
-    if (!split_start_helpers()) return "CreateThread failed";
+    int helpers = helper_count(api, L"battle_loading_worker_threads", SPLIT_HELPERS);
+    if (!split_start_helpers(helpers)) return "CreateThread failed";
     error = api->hook(api->engine + EDGE_INSERT_RVA, edge_insert_prologue, sizeof edge_insert_prologue, lane_edge_inserts[0], (void **)&lanes[0].insert);
     if (!error)
         error = api->hook(api->engine + TRIANGULATE_RVA, triangulate_prologue, sizeof triangulate_prologue, (const void *)triangulate_hook,
@@ -577,7 +579,7 @@ __declspec(dllexport) const char *s2_module_main(const S2Api *host) {
     if (!error) error = patch_searches(TRUE);
     if (error) return error;
     api->register_switch("pathsplit", &split_enabled, NULL);
-    api->log_line("pathsplit: the battle triangulation's attempts run side by side on 3 threads, their searches over %d helpers%s", SPLIT_HELPERS,
+    api->log_line("pathsplit: the battle triangulation's attempts run side by side on 3 threads, their searches over %d helpers%s", helpers,
                   verify ? "; verify: each attempt also runs the engine's own way and is compared" : "");
     return NULL;
 }

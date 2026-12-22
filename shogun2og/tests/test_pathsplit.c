@@ -72,7 +72,7 @@ static DWORD WINAPI run_series(LPVOID context) {
 }
 
 int main(void) {
-    if (!split_start_helpers()) return printf("CreateThread failed\n"), 1;
+    if (!split_start_helpers(SPLIT_HELPERS)) return printf("CreateThread failed\n"), 1;
     unsigned int base = _mm_getcsr();
     // Flush-to-zero and denormals-are-zero; the default; round toward zero.
     expected_csr[0] = base | 0x8040, expected_csr[1] = base, expected_csr[2] = base | 0x6000;

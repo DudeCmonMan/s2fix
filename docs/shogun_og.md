@@ -78,6 +78,12 @@ Ctrl+Shift+F10 (and the A/B capture, Ctrl+Shift+F9) switches the fixes off and o
 |---|---|---|
 | `[device] multithreaded_rendering` | 1 | creates the D3D11 device without the single-thread flag; the worker threads of `overhaul` and the second thread of `pipeline` need it |
 | `[cpu] cpu_core_group` | auto | which CPUs the game's threads use: `auto` gives the main thread the best core of the CPU's largest cache group (the 3D V-Cache CCD of an X3D chip, the P-cores of an Intel chip) and keeps the other threads on that group when it leaves them 10 CPUs, else on every CPU; a number picks a cache group (0 holds CPU 0); `off` leaves the other threads to Windows, and the main thread still gets its core |
+| `[workerthreads] soldier_worker_threads` | auto | threads that help draw groups of soldiers, 1 to 6; see "Worker threads" below |
+| `[workerthreads] unit_list_worker_threads` | auto | threads that help list the units to draw, 1 to 4 |
+| `[workerthreads] sort_key_worker_threads` | auto | threads that help prepare the units for sorting, 1 to 3 |
+| `[workerthreads] sorting_worker_threads` | auto | threads that help sort the units, 1 to 3 |
+| `[workerthreads] draw_call_worker_threads` | auto | threads that help send the frame to the graphics card, 1 to 3 |
+| `[workerthreads] battle_loading_worker_threads` | auto | threads that help load battles, 1 to 7 |
 | `[flipmodel] use_flip_model` | 1 | creates the swap chain with the flip model instead of the 2011 blt model; 0 keeps the game's |
 | `[flipmodel] flip_model_buffers` | 3 | flip-model back buffers, 2 to 4 |
 | `[flipmodel] allow_screen_tearing` | 1 | allows tearing (an uncapped frame rate, variable refresh in a window) when Windows supports it |
@@ -101,6 +107,12 @@ Ctrl+Shift+F10 (and the A/B capture, Ctrl+Shift+F9) switches the fixes off and o
 | `[settlements] settlement_rebellion_checks_per_second` | 30 | how many times a second the label of each of your settlements on the campaign map checks whether a rebellion is imminent while the camera moves; a whole number, 1 or more (anything else keeps 30), and the answer can be up to that fraction of a second old. 0 checks every time, as the game does. Other factions' labels skip the check either way, since the game discards its answer for them |
 | `[s2prof] show_log_window` | 0 | 1 opens a window that shows the log live |
 | `[s2prof] skip_game_version_warning` | 0 | 1 skips the warning shown when `empire.retail.dll` is a different build or another mod's copy of it; each fix still checks the engine code it depends on |
+
+### Worker threads
+
+s2fix shares its work between several threads. **Keep every `[workerthreads]` setting on `auto` unless you have a good reason to change one.** `auto` picks the number for your CPU: the most each setting allows on a CPU with 8 or more threads, and fewer below that, down to about half on 4. A wrong number can lower the frame rate.
+
+Each setting takes `auto` or a whole number. 1 is the least; a number past the most counts as the most, and anything else counts as `auto`. The log lists each number you set.
 
 ## The fixes
 

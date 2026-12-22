@@ -58,6 +58,8 @@ jobs:
           OG_FLAGS="-O2 -Wall -Wextra -Werror -D__USE_MINGW_ANSI_STDIO=1 -static -msse2 -mfpmath=sse -ffp-contract=off -mstackrealign -mmemcpy-strategy=vector_loop:512:noalign,libcall:-1:noalign -Ishogun2og"
           i686-w64-mingw32-gcc $OG_FLAGS -o "$RUNNER_TEMP/test_batchcopy_og.exe" shogun2og/tests/test_batchcopy.c
           "$RUNNER_TEMP/test_batchcopy_og.exe"
+          i686-w64-mingw32-gcc $OG_FLAGS -o "$RUNNER_TEMP/test_helpercount_og.exe" shogun2og/tests/test_helpercount.c
+          "$RUNNER_TEMP/test_helpercount_og.exe"
           i686-w64-mingw32-gcc $OG_FLAGS -o "$RUNNER_TEMP/test_sortsplit_og.exe" shogun2og/tests/test_sortsplit.c -lsynchronization
           "$RUNNER_TEMP/test_sortsplit_og.exe"
           i686-w64-mingw32-gcc $OG_FLAGS -o "$RUNNER_TEMP/test_fsr_og.exe" shogun2og/tests/test_fsr.c -lntdll -lsynchronization

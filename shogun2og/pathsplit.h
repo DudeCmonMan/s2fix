@@ -131,8 +131,8 @@ static void split_end(void) {
     InterlockedDecrement(&split_active);
 }
 
-static BOOL split_start_helpers(void) {
-    for (int i = 0; i < SPLIT_HELPERS; i++) {
+static BOOL split_start_helpers(int helpers) {
+    for (int i = 0; i < helpers; i++) {
         HANDLE thread = CreateThread(NULL, 0, split_helper, (LPVOID)(INT_PTR)(i % SPLIT_LANES), 0, NULL);
         if (!thread) return FALSE;
         CloseHandle(thread);
