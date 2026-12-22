@@ -25,12 +25,12 @@ To uninstall, delete `d3d11.dll`, `s2prof.dll`, `s2prof.ini`, `s2fix-README.md`,
 
 ### Updating to v1.0.0
 
-Most settings have new names in v1.0.0, and the old names no longer work. So delete the old s2fix before you unzip the new one. In the game folder, delete:
+Many settings have new names in v1.0.0, and the old names no longer work. So delete the old s2fix before you unzip the new one. In the game folder, delete:
 
 - `d3d11.dll`, `s2prof.dll`, `s2prof.ini`, `s2fix-README.md` and `s2fix-LICENSE.txt`
 - the whole `fixes\` folder
 
-The `perf-logs\` folder can stay. If you had changed any settings, set them again in the new `s2prof.ini`; don't copy the old file back.
+The `perf-logs\` folder can stay. If you had changed any settings, set them again in the new `s2prof.ini`; don't copy the old file back. Don't unzip over the old files and choose "Skip": old and new files mixed can crash the game. If you already did, delete the files above and unzip again.
 
 ### Linux with Proton
 
@@ -52,7 +52,7 @@ To get the game's own fullscreen or framed window back, set `borderless=0` under
 
 ### Land battles on a second thread (original game)
 
-In land battles, s2fix draws each frame on a second thread while the game works on the next one. That gives higher frame rates and one more frame of input lag. If you prefer the lower input lag, set `battle_render_thread=0` under `[pipeline]` in `s2prof.ini` and restart the game.
+In land battles, s2fix draws each frame on a second thread while the game works on the next one. That gives higher frame rates when your CPU is the limit, and one more frame of input lag. If you prefer the lower input lag, set `battle_render_thread=0` under `[pipeline]` in `s2prof.ini` and restart the game.
 
 ### AMD FSR 3.1 (original game)
 

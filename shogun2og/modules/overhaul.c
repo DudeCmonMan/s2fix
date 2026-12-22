@@ -789,7 +789,7 @@ static BOOL library_holds(void) {
     return TRUE;
 }
 
-// On main at a split: rebuilt if the parameters moved (checked once a frame); snapshots what every range starts from.
+// On the drawing thread at a split: rebuilt if the parameters moved (checked once a frame); snapshots what every range starts from.
 static BOOL prepare_contexts(void) {
     if (contexts.failed) return FALSE;
     if (!contexts.record_count || (frame_counter() != contexts.checked_frame && !library_holds())) {

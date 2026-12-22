@@ -14,7 +14,7 @@
 d3d11.dll        loads s2prof.dll and passes everything else to Windows' own d3d11.dll
 s2prof.dll       loads the fixes and provides the hotkeys and the log
 s2prof.ini       settings
-fixes\           one DLL per fix
+fixes\           the fixes' DLLs (some fixes have several)
 fixes\fsr\       AMD FSR 3.1 (s2fsr.dll) for the fsr fix, with AMD's FidelityFX licence
 ```
 
@@ -109,7 +109,7 @@ Fixes that depend on each other count as one fix, under one name, in the log's s
 | Fix | What it does |
 |---|---|
 | `pipeline` | in land battles, draws each frame on a second thread while the game works on the next one (see "Land battles on a second thread" above) |
-| `unitdraw` | draws armies faster: the game went through every soldier on one thread several times a frame, and that work is now split over helper threads or made cheaper. DLLs: `batchsplit` prepares each batch of soldiers on helper threads, both the loop before the batch and the batch itself, and keeps the game's order; `keysplit` works out the lists' sort keys on helper threads while the drawing thread fills the instance textures, and sorts two of the lists there too; `itemsort` replaces the three render-item sorts with stable ones that split a long list over helper threads and leave an already sorted list alone; `walksplit` filters the soldiers, picks their level of detail and prepares their draws on helper threads; `itemcopy` copies 312-byte render items whole; `listkeep` keeps the render lists' per-thread buffers between frames instead of regrowing them every frame; `listflag` stops the parallel list append from rewriting a shared flag on every call |
+| `unitdraw` | draws armies faster: the game went through every soldier on one thread several times a frame, and that work is now split over helper threads or made cheaper. DLLs: `batchsplit` prepares each batch of soldiers on helper threads, both the loop before the batch and the batch itself, and keeps the game's order; `keysplit` works out the lists' sort keys on helper threads while the drawing thread fills the instance textures, and sorts two of the lists there too; `itemsort` replaces the three render-item sorts with stable ones that split a long list over helper threads and leave an already sorted list alone; `walksplit` filters the soldiers, picks their level of detail and prepares their draws on helper threads; `itemcopy` copies 312-byte render items whole; `listkeep` keeps the render lists' per-thread buffers between frames instead of regrowing them every frame; `listflag` stops the parallel list append from rewriting a shared flag on every call. The log lists the second part of two DLLs under its own name: `soldierloop` in `batchsplit`, `rigidsplit` in `walksplit` |
 | `overhaul` | spreads the draw submission of the shadow cascades and the G-buffer view over worker threads (D3D11 deferred contexts, replayed in order). DLLs: `overhaul` does that; `contention` stops idle helper threads from crowding out its workers when the game's threads share one CCD: the workers run above normal priority, and the helpers spin only briefly before sleeping (fewer stutters in heavy scenes such as sieges) |
 | `instancecopy` | copies per-draw instance records with 16-byte moves instead of a memcpy call each |
 | `extrasrecord` | records per-object extras in bulk instead of one call per index |

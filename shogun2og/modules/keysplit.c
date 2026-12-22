@@ -32,7 +32,7 @@
 #define LIST_C_MERGE 0x13c
 #define RIGID_SORT_RVA (0x1ca9588 + 0x5c)
 #define HELPERS 3
-// The job comes once a frame and main's fill covers the wake-up, so the helpers barely spin.
+// The job comes once a frame and the drawing thread's fill covers the wake-up, so the helpers barely spin.
 #define SPIN_ROUNDS 100
 
 typedef void(__attribute__((thiscall)) *NodeFn)(BYTE *node);

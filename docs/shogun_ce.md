@@ -12,7 +12,7 @@
 d3d11.dll        loads s2prof.dll and passes everything else to Windows' own d3d11.dll
 s2prof.dll       loads the fixes and provides the hotkeys and the log
 s2prof.ini       settings
-fixes\           one DLL per fix
+fixes\           the fixes' DLLs (some fixes have several)
 ```
 
 The game loads `d3d11.dll` as it starts its renderer. It loads `s2prof.dll`, which holds the game's device creation until the fixes are installed. If s2fix is loaded later (injected while the game runs), a message says that some fixes are off for that session.
@@ -49,7 +49,7 @@ Ctrl+Shift+F10 (and the A/B capture, Ctrl+Shift+F9) switches the fixes off and o
 
 ## The fixes
 
-Fixes that depend on each other count as one fix, under one name, in the log's summary and the debug report. Such a fix lists its DLLs below; any other fix is one DLL of the same name in `fixes\`.
+Fixes that depend on each other count as one fix, under one name, in the log's summary and the debug report. Such a fix lists its DLLs below; any other fix is one DLL of the same name in `fixes\`. In the debug report's on/off timings, `unitdraw` appears as `listkeep`, its only part with a switch.
 
 | Fix | What it does |
 |---|---|
