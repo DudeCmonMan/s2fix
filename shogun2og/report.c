@@ -2,6 +2,7 @@
 #define WIN32_LEAN_AND_MEAN
 #define COBJMACROS
 #include "report.h"
+#include "fixgroups.h"
 #include <d3d11.h>
 #include <dxgi1_2.h>
 #include <intrin.h>
@@ -42,6 +43,8 @@
 #define JPEG_QUALITY 0.95f
 #define MAX_DISPLAY_EVENTS 20
 #define MAX_FIXES 64
+#define MAX_GROUP 16
+#define MAX_SWITCHES 128
 
 typedef struct {
     LONGLONG at;
@@ -82,6 +85,7 @@ typedef struct {
 
 typedef struct {
     char name[64];
+    int switches[MAX_GROUP], switch_count;
     Stats off, on;
     BOOL skipped;
     char note[96];
@@ -1008,9 +1012,20 @@ static void section_game(Text *t) {
 }
 
 static BOOL is_fix_switch(const char *name, const char *log) {
-    char line[96];
-    snprintf(line, sizeof line, "module %s.dll: installed", name);
-    return strstr(log, line) != NULL;
+    char alone[96], part[96];
+    snprintf(alone, sizeof alone, "module %s.dll: installed", name);
+    snprintf(part, sizeof part, ".dll: %s: installed", name);
+    return strstr(log, alone) || strstr(log, part);
+}
+
+static FixResult *find_result(FixResult *fixes, int *fix_count, const char *group) {
+    for (int f = 0; f < *fix_count; f++)
+        if (!strcmp(fixes[f].name, group)) return &fixes[f];
+    if (*fix_count == MAX_FIXES) return NULL;
+    FixResult *r = &fixes[(*fix_count)++];
+    memset(r, 0, sizeof *r);
+    snprintf(r->name, sizeof r->name, "%s", group);
+    return r;
 }
 
 static void section_s2fix(Text *t, const char *log, FixResult *fixes, int *fix_count, LONG *initial_states) {
@@ -1024,18 +1039,18 @@ static void section_s2fix(Text *t, const char *log, FixResult *fixes, int *fix_c
         text_printf(t, "  %.*s\n", (int)length, at);
         at += length;
     }
-    text_printf(t, "Switches at the start (live A/B per fix covers the switches named after an installed fix):\n");
+    text_printf(t, "Switches at the start (the live A/B switches the parts of a fix together):\n");
     *fix_count = 0;
     for (int i = 0; i < host.switch_count(); i++) {
         ReportSwitch s = host.switch_at(i);
         initial_states[i] = *s.flag;
         BOOL fix = i > 0 && is_fix_switch(s.name, log);
-        text_printf(t, "  %-20s %s%s\n", s.name, *s.flag ? "ON" : "OFF", fix ? "  (a fix)" : i == 0 ? "  (all fixes)" : "");
-        if (fix && *fix_count < MAX_FIXES) {
-            FixResult *r = &fixes[(*fix_count)++];
-            memset(r, 0, sizeof *r);
-            snprintf(r->name, sizeof r->name, "%s", s.name);
-        }
+        const char *group = fix_group(s.name);
+        text_printf(t, "  %-20s %s", s.name, *s.flag ? "ON" : "OFF");
+        if (fix && strcmp(group, s.name)) text_printf(t, "  (part of %s)\n", group);
+        else text_printf(t, "%s\n", fix ? "  (a fix)" : i == 0 ? "  (all fixes)" : "");
+        FixResult *r = fix ? find_result(fixes, fix_count, group) : NULL;
+        if (r && r->switch_count < MAX_GROUP) r->switches[r->switch_count++] = i;
     }
 }
 
@@ -1390,6 +1405,27 @@ static void set_flag(volatile LONG *flag, LONG value) {
     InterlockedExchange(flag, value);
 }
 
+static volatile LONG *first_on(const FixResult *r) {
+    for (int i = 0; i < r->switch_count; i++)
+        if (*host.switch_at(r->switches[i]).flag) return host.switch_at(r->switches[i]).flag;
+    return NULL;
+}
+
+// On: the parts that were on at the start.
+static void set_parts(const FixResult *r, const LONG *initial_states, BOOL on) {
+    for (int i = 0; i < r->switch_count; i++) set_flag(host.switch_at(r->switches[i]).flag, on ? initial_states[r->switches[i]] : 0);
+}
+
+// Two fixes of one module can share its report.
+static void report_parts(const FixResult *r, BOOL start) {
+    void (*last)(BOOL) = NULL;
+    for (int i = 0; i < r->switch_count; i++) {
+        ReportSwitch s = host.switch_at(r->switches[i]);
+        if (s.report && s.report != last) s.report(start);
+        last = s.report;
+    }
+}
+
 static void wait_ms(DWORD milliseconds) {
     Sleep(milliseconds);
 }
@@ -1436,7 +1472,7 @@ static DWORD WINAPI report_thread(LPVOID unused) {
     host.log_line("debug report: started; keep the camera still until the second beep (about 2 to 3 minutes)");
     Text report = {0}, shot_list = {0};
     static FixResult fixes[MAX_FIXES];
-    static LONG initial_states[64];
+    static LONG initial_states[MAX_SWITCHES];
     int fix_count = 0;
     SYSTEMTIME local;
     GetLocalTime(&local);
@@ -1461,10 +1497,11 @@ static DWORD WINAPI report_thread(LPVOID unused) {
     section_folder(&report);
     free(log.data);
     host.log_line("debug report: system snapshot done");
-    int live_fixes = 0;
+    // The only part with a switch goes by its own name: the row doesn't measure the whole group.
     for (int f = 0; f < fix_count; f++)
-        for (int i = 0; i < host.switch_count(); i++)
-            if (!strcmp(host.switch_at(i).name, fixes[f].name) && *host.switch_at(i).flag) live_fixes++;
+        if (fixes[f].switch_count == 1) snprintf(fixes[f].name, sizeof fixes[f].name, "%s", host.switch_at(fixes[f].switches[0]).name);
+    int live_fixes = 0;
+    for (int f = 0; f < fix_count; f++) live_fixes += first_on(&fixes[f]) != NULL;
     LONGLONG planned_ms = (now() - started) * 1000 / frequency.QuadPart + 3 * SETTLE_MS + 2 * 600 + BASELINE_MS + ALL_AB_SECONDS * 1000 + 300 +
                           (LONGLONG)live_fixes * (SETTLE_MS + 400 + FIX_BLOCKS * FIX_BLOCK_MS + 250) + 4000;
     progress_planned = planned_ms * frequency.QuadPart / 1000;
@@ -1508,32 +1545,27 @@ static DWORD WINAPI report_thread(LPVOID unused) {
 
     for (int f = 0; f < fix_count; f++) {
         FixResult *r = &fixes[f];
-        int index = -1;
-        for (int i = 0; i < host.switch_count(); i++)
-            if (!strcmp(host.switch_at(i).name, r->name)) index = i;
-        if (index < 0) continue;
-        ReportSwitch s = host.switch_at(index);
-        LONG before = *s.flag;
-        if (!before) {
+        volatile LONG *mode = first_on(r);
+        if (!mode) {
             r->skipped = TRUE;
             snprintf(r->note, sizeof r->note, "off at the start, left off");
             continue;
         }
         progress(r->name);
-        if (s.report) s.report(TRUE);
-        set_flag(s.flag, 0);
+        report_parts(r, TRUE);
+        set_parts(r, initial_states, FALSE);
         wait_ms(SETTLE_MS);
         char state[96];
         snprintf(state, sizeof state, "%.63s_off", r->name);
         take_burst(&shot_list, state, 1, FALSE);
-        start_recording(s.flag, &first);
+        start_recording(mode, &first);
         for (int b = 0; b < FIX_BLOCKS; b++) {
-            set_flag(s.flag, b % 2);
+            set_parts(r, initial_states, b % 2);
             wait_ms(FIX_BLOCK_MS);
         }
         last = stop_recording();
-        set_flag(s.flag, before);
-        if (s.report) s.report(FALSE);
+        set_parts(r, initial_states, TRUE);
+        report_parts(r, FALSE);
         frame_stats(first, last, 0, &r->off);
         frame_stats(first, last, 1, &r->on);
         wait_ms(100);
@@ -1654,7 +1686,7 @@ static DWORD WINAPI snapshot_thread(LPVOID unused) {
     if (device) text_printf(&snapshot, "  D3D11's device removed reason: 0x%08lx (0 when the device works)\n", (unsigned long)ID3D11Device_GetDeviceRemovedReason(device));
 
     static FixResult fixes[MAX_FIXES];
-    static LONG initial_states[64];
+    static LONG initial_states[MAX_SWITCHES];
     int fix_count = 0;
     Text log = {0};
     wchar_t log_path[MAX_PATH];

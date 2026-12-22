@@ -12,5 +12,6 @@ static const S2Check portraitprep_checks[] = {
     {0x14e74d0, 0x10, 0x3a7dfa687ccb38b6ull, 1, "list merge"},
     {0x14e6870, 0x10, 0x3a7dfa687ccb38b6ull, 1, "pose flush"},
     {0x14aba00, 0x10, 0x1859751dc6ef3ce1ull, 1, "list A sort"},
-    {0xb6887, 0x7, 0x5b090750c20c3b1dull, 0, "reference to the frame stamp"},
+    {0x137dbed, 0x7, 0x56213c590a130a1aull, 0, "reference to the engine global"},
+    {0x1401ce0, 0x10, 0xf8cf4a29c21af1eeull, 1, "frame present (counts the frames)"},
 };

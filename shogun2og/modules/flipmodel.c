@@ -216,10 +216,10 @@ static void read_settings(void) {
         if (slash) *slash = 0;
     }
     wcscat(path, L"\\s2prof.ini");
-    if (!GetPrivateProfileIntW(L"flipmodel", L"enabled", 1, path)) buffer_count = 0;
-    else buffer_count = GetPrivateProfileIntW(L"flipmodel", L"buffers", 3, path);
-    tearing_wanted = GetPrivateProfileIntW(L"flipmodel", L"tearing", 1, path) != 0;
-    latency_wanted = GetPrivateProfileIntW(L"flipmodel", L"latency", 2, path);
+    if (!GetPrivateProfileIntW(L"flipmodel", L"use_flip_model", 1, path)) buffer_count = 0;
+    else buffer_count = GetPrivateProfileIntW(L"flipmodel", L"flip_model_buffers", 3, path);
+    tearing_wanted = GetPrivateProfileIntW(L"flipmodel", L"allow_screen_tearing", 1, path) != 0;
+    latency_wanted = GetPrivateProfileIntW(L"flipmodel", L"max_queued_frames", 2, path);
     if (latency_wanted < 0) latency_wanted = 0;
     if (latency_wanted > MAX_LATENCY) latency_wanted = MAX_LATENCY;
     if (latency_wanted) frame_latency = latency_wanted;
@@ -228,7 +228,7 @@ static void read_settings(void) {
 __declspec(dllexport) const char *s2_module_main(const S2Api *host) {
     api = host;
     read_settings();
-    if (!buffer_count) return "off ([flipmodel] enabled=0 in s2prof.ini)";
+    if (!buffer_count) return "off ([flipmodel] use_flip_model=0 in s2prof.ini)";
     const char *mismatch = S2_CHECK_ENGINE(host, flipmodel_checks);
     if (mismatch) return mismatch;
     if (buffer_count < 2) buffer_count = 2;

@@ -109,7 +109,7 @@ static BOOL ask_within_period(CheckFn ask, int index, BYTE new_answer, BYTE *ans
 
 // hz NULL: no ini at all. The calls are put back first, so each value installs afresh.
 static const char *install(const wchar_t *hz) {
-    if (hz) WritePrivateProfileStringW(L"campthrottle", L"hz", hz, INI);
+    if (hz) WritePrivateProfileStringW(L"settlements", L"settlement_build_checks_per_second", hz, INI);
     else DeleteFileW(INI);
     for (size_t i = 0; i < sizeof sites / sizeof *sites; i++) memcpy(engine + sites[i].rva, sites[i].bytes, 5);
     throttle_flag = verify_flag = NULL;

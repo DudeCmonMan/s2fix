@@ -82,7 +82,8 @@ static DWORD __cdecl create_hook(DWORD argument) {
 }
 
 static BYTE __attribute__((thiscall)) recovery_hook(BYTE *engine) {
-    if (requested && !rebuilding) {
+    // A frame drawn off main leaves the request for one main draws: the loading screen presents, and listeners expect main.
+    if (requested && !rebuilding && !*host.render_thread) {
         InterlockedExchange(&requested, 0);
         reason = requested_reason;
         engine[RESET_FLAG] = 1;
@@ -119,6 +120,10 @@ const char *graphics_reset_init(const GraphicsResetHost *reset_host, const char 
     if (!error)
         error = host.hook(host.engine + RECOVERY_RVA, recovery_prologue, sizeof recovery_prologue, (const void *)recovery_hook, (void **)&original_recovery);
     return error;
+}
+
+BOOL graphics_reset_pending(void) {
+    return requested;
 }
 
 BOOL graphics_reset_allowed(const char *why) {

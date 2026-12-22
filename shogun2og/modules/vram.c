@@ -80,12 +80,12 @@ static BOOL enabled_in_ini(void) {
         if (slash) *slash = 0;
     }
     wcscat(path, L"\\s2prof.ini");
-    return GetPrivateProfileIntW(L"vram", L"enabled", 1, path) != 0;
+    return GetPrivateProfileIntW(L"vram", L"max_game_vram", 1, path) != 0;
 }
 
 __declspec(dllexport) const char *s2_module_main(const S2Api *host) {
     api = host;
-    if (!enabled_in_ini()) return "off ([vram] enabled=0 in s2prof.ini; the game keeps its own video memory total)";
+    if (!enabled_in_ini()) return "off ([vram] max_game_vram=0 in s2prof.ini; the game keeps its own video memory total)";
     const char *mismatch = S2_CHECK_ENGINE(host, vram_checks);
     if (mismatch) return mismatch;
     return api->hook(api->engine + TOTAL_RVA, total_prologue, sizeof total_prologue, (const void *)total_hook, (void **)&original_total);

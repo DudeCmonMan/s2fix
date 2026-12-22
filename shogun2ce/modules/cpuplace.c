@@ -215,21 +215,20 @@ __declspec(dllexport) const char *s2_module_main(const S2Api *host) {
     *wcsrchr(path, L'\\') = 0;
     *wcsrchr(path, L'\\') = 0;
     wcscat(path, L"\\" CONFIG_FILE);
-    GetPrivateProfileStringW(L"cpu", L"ccd", L"auto", setting, 16, path);
+    GetPrivateProfileStringW(L"cpu", L"cpu_core_group", L"auto", setting, 16, path);
 #ifdef CCD_OVERRIDE
     // Lets a build force the setting without changing the installed ini.
     wcscpy(setting, CCD_OVERRIDE);
 #endif
     confine = wcscmp(setting, L"off") != 0;
-    // cache: the setting's old name, still accepted.
     long number = -1;
     const char *error = read_cpus(), *why = NULL;
-    if (!error && confine && wcscmp(setting, L"auto") && wcscmp(setting, L"cache")) {
+    if (!error && confine && wcscmp(setting, L"auto")) {
         wchar_t *end;
         number = wcstol(setting, &end, 10);
-        if (*end || end == setting || number < 0 || number >= CPU_MAX) error = "ccd must be auto, off or a cache group number (s2prof.ini)";
+        if (*end || end == setting || number < 0 || number >= CPU_MAX) error = "cpu_core_group must be auto, off or a cache group number (s2prof.ini)";
     }
-    if (!error && (group_cpu = cpu_pick_group(cpus, cpu_count, (int)number, &why)) < 0) error = "ccd names a cache group this CPU does not have (s2prof.ini)";
+    if (!error && (group_cpu = cpu_pick_group(cpus, cpu_count, (int)number, &why)) < 0) error = "cpu_core_group names a cache group this CPU does not have (s2prof.ini)";
     if (!error) {
         char list[160];
         cpu_describe(cpus, cpu_count, api->log_line);
@@ -243,7 +242,7 @@ __declspec(dllexport) const char *s2_module_main(const S2Api *host) {
         api->register_switch("cpuplace", &placement_enabled, NULL);
         api->register_switch("twins", &twins_enabled, NULL);
     }
-    api->end_fix(error ? error : confine ? NULL : "off (ccd=off in s2prof.ini; the other threads are left to the engine and Windows)");
+    api->end_fix(error ? error : confine ? NULL : "off (cpu_core_group=off in s2prof.ini; the other threads are left to the engine and Windows)");
     api->begin_fix("maincore");
     if (!error && own_core) api->register_switch("maincore", &main_core_enabled, NULL);
     return error ? error : own_core ? NULL : "off (one core: none left for the other threads)";

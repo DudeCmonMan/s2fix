@@ -105,7 +105,7 @@ static BOOL read_hz(void) {
         if (slash) *slash = 0;
     }
     wcscat(path, L"\\s2prof.ini");
-    GetPrivateProfileStringW(L"campthrottle", L"hz", L"", text, sizeof text / sizeof *text, path);
+    GetPrivateProfileStringW(L"settlements", L"settlement_build_checks_per_second", L"", text, sizeof text / sizeof *text, path);
     if (!text[0]) return TRUE;
     wchar_t *end;
     unsigned long value = wcstoul(text, &end, 10);
@@ -144,7 +144,7 @@ static const char *patch_call(BYTE *site, const BYTE *from, const BYTE *to) {
 
 __declspec(dllexport) const char *s2_module_main(const S2Api *host) {
     BOOL whole_number = read_hz();
-    if (!throttle_hz) return "off ([campthrottle] hz=0 in s2prof.ini)";
+    if (!throttle_hz) return "off ([settlements] settlement_build_checks_per_second=0 in s2prof.ini)";
     const char *error = S2_CHECK_ENGINE(host, campthrottle_checks);
     if (error) return error;
     api = host;
@@ -160,7 +160,7 @@ __declspec(dllexport) const char *s2_module_main(const S2Api *host) {
     error = patch_call(api->engine + SLOT_CALL_RVA, check, jump);
     if (!error) error = patch_call(api->engine + SETTLEMENT_CALL_RVA, check, jump);
     if (error) return error;
-    if (!whole_number) api->log_line("campthrottle: hz in s2prof.ini is not a whole number; using %d", DEFAULT_HZ);
+    if (!whole_number) api->log_line("campthrottle: settlement_build_checks_per_second in s2prof.ini is not a whole number; using %d", DEFAULT_HZ);
     HANDLE thread = CreateThread(NULL, 0, report_loop, NULL, 0, NULL);
     if (thread) CloseHandle(thread);
     api->register_switch("campthrottle", &throttle_enabled, NULL);

@@ -21,6 +21,7 @@
 #include "wrap.h"
 #include "checks/s2prof.h"
 #include "report.h"
+#include "fixgroups.h"
 #include "graphicsreset.h"
 
 #define CAPTURE_SECONDS 20
@@ -968,7 +969,7 @@ static CreateDeviceFn original_create_device;
 static D3D11CreateDeviceFn real_d3d11_create_device;
 static HANDLE engine_event;
 static volatile LONG hold_ran;
-static BOOL multithreaded_device, wrap_context;
+static BOOL multithreaded_rendering, wrap_graphics_context;
 static char device_hooks_error[192];
 static volatile LONG build_warning_open;
 static HHOOK button_hook;
@@ -1034,16 +1035,44 @@ static const char *check_engine(const S2Check *checks, int count) {
     return NULL;
 }
 
+static BOOL in_group(int index, const char *group) {
+    return fix_records[index].counted && !strcmp(fix_group(fix_records[index].name), group);
+}
+
+static void append(char *out, size_t size, const char *text) {
+    strncat(out, text, size - strlen(out) - 1);
+}
+
+// A group counts as one fix: refused when any part is, off when every part is.
 static void log_fix_summary(ULONGLONG milliseconds) {
     int counts[3] = {0};
-    char refused[512] = "";
+    char refused[900] = "";
     for (int i = 0; i < fix_count; i++) {
         if (!fix_records[i].counted) continue;
-        counts[fix_records[i].state]++;
-        if (fix_records[i].state == FIX_REFUSED && strlen(refused) + strlen(fix_records[i].name) + 3 < sizeof refused) {
-            strcat(refused, counts[FIX_REFUSED] > 1 ? ", " : ": ");
-            strcat(refused, fix_records[i].name);
+        const char *group = fix_group(fix_records[i].name);
+        BOOL counted_before = FALSE;
+        for (int j = 0; j < i; j++) counted_before |= in_group(j, group);
+        if (counted_before) continue;
+        FixState state = FIX_OFF;
+        char parts[256] = "";
+        for (int j = i; j < fix_count; j++) {
+            if (!in_group(j, group)) continue;
+            if (fix_records[j].state == FIX_REFUSED) {
+                state = FIX_REFUSED;
+                append(parts, sizeof parts, parts[0] ? ", " : "");
+                append(parts, sizeof parts, fix_records[j].name);
+            } else if (fix_records[j].state == FIX_INSTALLED && state == FIX_OFF) {
+                state = FIX_INSTALLED;
+            }
         }
+        counts[state]++;
+        if (state != FIX_REFUSED) continue;
+        append(refused, sizeof refused, refused[0] ? ", " : ": ");
+        append(refused, sizeof refused, group);
+        if (!strcmp(parts, group)) continue;
+        append(refused, sizeof refused, " (");
+        append(refused, sizeof refused, parts);
+        append(refused, sizeof refused, ")");
     }
     log_line("fixes: %d installed, %d off in s2prof.ini, %d refused%s (%llu ms)", counts[FIX_INSTALLED], counts[FIX_OFF], counts[FIX_REFUSED], refused,
              milliseconds);
@@ -1107,6 +1136,10 @@ static BOOL retired_module(const wchar_t *file) {
     return FALSE;
 }
 
+static int compare_names(const void *a, const void *b) {
+    return _wcsicmp(a, b);
+}
+
 static void load_modules(const wchar_t *dir) {
     wchar_t pattern[MAX_PATH];
     swprintf(pattern, MAX_PATH, L"%ls\\*.dll", dir);
@@ -1116,23 +1149,34 @@ static void load_modules(const wchar_t *dir) {
         log_line("no modules loaded from %ls (error %lu)", dir, GetLastError());
         return;
     }
+    static wchar_t names[MAX_FIXES][MAX_PATH];
+    int count = 0;
     do {
-        wchar_t path[MAX_PATH];
-        char utf8_path[MAX_PATH * 3];
-        if (retired_module(found.cFileName)) {
-            log_line("%ls: from an older s2fix, now part of another fix; not loaded (it can be deleted)", found.cFileName);
-            continue;
+        if (count == MAX_FIXES) {
+            log_line("more than %d files in %ls; the rest are not loaded", MAX_FIXES, dir);
+            break;
         }
-        swprintf(path, MAX_PATH, L"%ls\\%ls", dir, found.cFileName);
-        WideCharToMultiByte(CP_UTF8, 0, path, -1, utf8_path, sizeof utf8_path, NULL, NULL);
-        load_module(utf8_path);
+        wcscpy(names[count++], found.cFileName);
     } while (FindNextFileW(search, &found));
     FindClose(search);
+    // Hooks on one function stack in load order, and Windows lists files in name order only on some file systems.
+    qsort(names, (size_t)count, sizeof *names, compare_names);
+    for (int i = 0; i < count; i++) {
+        wchar_t path[MAX_PATH];
+        char utf8_path[MAX_PATH * 3];
+        if (retired_module(names[i])) {
+            log_line("%ls: from an older s2fix, now part of another fix; not loaded (it can be deleted)", names[i]);
+            continue;
+        }
+        swprintf(path, MAX_PATH, L"%ls\\%ls", dir, names[i]);
+        WideCharToMultiByte(CP_UTF8, 0, path, -1, utf8_path, sizeof utf8_path, NULL, NULL);
+        load_module(utf8_path);
+    }
 }
 
 // Closing a console ends the game, so it has no close button and ignores Ctrl+C.
 static DWORD open_console(void) {
-    if (!GetPrivateProfileIntW(L"s2prof", L"console", 0, config_path)) return ERROR_SUCCESS;
+    if (!GetPrivateProfileIntW(L"s2prof", L"show_log_window", 0, config_path)) return ERROR_SUCCESS;
     // ACCESS_DENIED means the process already has a console, such as when started from one; that one is used.
     if (!AllocConsole() && GetLastError() != ERROR_ACCESS_DENIED) return GetLastError();
     SetConsoleTitleW(L"s2prof");
@@ -1186,7 +1230,7 @@ static BOOL launch_on_other_build(void) {
     wchar_t text[768];
     swprintf(text, sizeof text / sizeof *text,
              L"%ls\n\nempire.retail.x64.dll was modified or updated and does not match the expected build.\n\nFixes whose engine code still matches "
-             L"are applied; the log in perf-logs lists the others. To launch without this message, set ignore_build_check=1 in s2prof.ini.",
+             L"are applied; the log in perf-logs lists the others. To launch without this message, set skip_game_version_warning=1 in s2prof.ini.",
              BUILD_WARNING);
     // The box takes no text, and Text Services on this thread could wait on the game's thread, blocked until we finish.
     ImmDisableIME(0);
@@ -1213,11 +1257,11 @@ static void show_notice(const wchar_t *text) {
 static HRESULT WINAPI create_d3d11_device(IDXGIAdapter *adapter, D3D_DRIVER_TYPE driver_type, HMODULE software, UINT flags,
                                           const D3D_FEATURE_LEVEL *feature_levels, UINT feature_level_count, UINT sdk_version, ID3D11Device **device,
                                           D3D_FEATURE_LEVEL *feature_level, ID3D11DeviceContext **context) {
-    UINT passed = multithreaded_device ? flags & ~D3D11_CREATE_DEVICE_SINGLETHREADED : flags;
+    UINT passed = multithreaded_rendering ? flags & ~D3D11_CREATE_DEVICE_SINGLETHREADED : flags;
     HRESULT result = real_d3d11_create_device(adapter, driver_type, software, passed, feature_levels, feature_level_count, sdk_version, device,
                                               feature_level, context);
-    log_line("D3D11CreateDevice: flags 0x%x passed as 0x%x -> 0x%lx%s", flags, passed, result, SUCCEEDED(result) && wrap_context && device ? ", wrapped" : "");
-    if (SUCCEEDED(result) && wrap_context && device) wrap_device(device, context);
+    log_line("D3D11CreateDevice: flags 0x%x passed as 0x%x -> 0x%lx%s", flags, passed, result, SUCCEEDED(result) && wrap_graphics_context && device ? ", wrapped" : "");
+    if (SUCCEEDED(result) && wrap_graphics_context && device) wrap_device(device, context);
     return result;
 }
 
@@ -1274,11 +1318,11 @@ static DWORD WINAPI controller(LPVOID unused) {
     if (device_hooks_error[0])
         log_line("device creation: not held for the fixes; multithreaded device and wrapped context off: %s", device_hooks_error);
     else
-        log_line("device creation: held for the fixes; multithreaded device %s, context %s", multithreaded_device ? "on" : "off (multithreaded_device=0)",
-                 wrap_context ? "wrapped" : "not wrapped (wrap_context=0)");
-    if (!device_hooks_error[0] && !hold_ran && device_created() && (multithreaded_device || wrap_context)) {
-        log_line("s2fix was loaded after the game created its graphics device: %s%s%s are off this session", multithreaded_device ? "the multithreaded device" : "",
-                 multithreaded_device && wrap_context ? " and " : "", wrap_context ? "the wrapped context" : "");
+        log_line("device creation: held for the fixes; multithreaded device %s, context %s", multithreaded_rendering ? "on" : "off (multithreaded_rendering=0)",
+                 wrap_graphics_context ? "wrapped" : "not wrapped (wrap_graphics_context=0)");
+    if (!device_hooks_error[0] && !hold_ran && device_created() && (multithreaded_rendering || wrap_graphics_context)) {
+        log_line("s2fix was loaded after the game created its graphics device: %s%s%s are off this session", multithreaded_rendering ? "the multithreaded device" : "",
+                 multithreaded_rendering && wrap_graphics_context ? " and " : "", wrap_graphics_context ? "the wrapped context" : "");
         show_notice(LATE_MESSAGE);
     }
     const char *present_error =
@@ -1289,8 +1333,8 @@ static DWORD WINAPI controller(LPVOID unused) {
     reset_error = graphics_reset_init(&(GraphicsResetHost){engine, log_line, hook_function, patch_checked}, reset_error);
     if (reset_error) log_line("graphics reset unavailable: %s", reset_error);
     if (engine_build == ENGINE_MODIFIED || engine_build == ENGINE_OTHER) {
-        if (GetPrivateProfileIntW(L"s2prof", L"ignore_build_check", 0, config_path)) {
-            log_line("build check off (ignore_build_check=1): installing every fix whose engine code still matches");
+        if (GetPrivateProfileIntW(L"s2prof", L"skip_game_version_warning", 0, config_path)) {
+            log_line("build check off (skip_game_version_warning=1): installing every fix whose engine code still matches");
         } else if (launch_on_other_build()) {
             log_line("build warning: Launch Game; installing every fix whose engine code still matches");
         } else {
@@ -1347,8 +1391,8 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID reserved) {
     wcscpy(config_path, output_dir);
     wcscpy(wcsrchr(config_path, L'\\'), L"\\s2prof.ini");
     wcscpy(wcsrchr(output_dir, L'\\'), L"\\perf-logs");
-    multithreaded_device = GetPrivateProfileIntW(L"device", L"multithreaded_device", 0, config_path);
-    wrap_context = GetPrivateProfileIntW(L"device", L"wrap_context", 0, config_path);
+    multithreaded_rendering = GetPrivateProfileIntW(L"device", L"multithreaded_rendering", 1, config_path);
+    wrap_graphics_context = GetPrivateProfileIntW(L"device", L"wrap_graphics_context", 1, config_path);
     // The thread first, so a failed load leaves no hook behind.
     HANDLE thread = CreateThread(NULL, 0, controller, NULL, 0, NULL);
     if (!thread) return FALSE;

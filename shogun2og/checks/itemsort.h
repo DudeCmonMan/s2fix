@@ -15,4 +15,8 @@ static const S2Check itemsort_checks[] = {
     {0x14aac10, 0x6ec, 0x87ccde11cdb83e77ull, 0, "list C sort helper"},
     {0x14a97c0, 0x468, 0xeda864c735439e50ull, 0, "list C sort helper"},
     {0x14ab600, 0x1fd, 0xa795f14fb9eb7b9aull, 0, "list C sort helper"},
+    {0x14bbdf0, 0x181, 0xcfafecad3397ff3aull, 0, "list B record (writes no item)"},
+    {0x14bc100, 0x208, 0x4e528bd64571a576ull, 0, "list C record (writes no item)"},
+    {0x137dbed, 0x7, 0x56213c590a130a1aull, 0, "reference to the engine global"},
+    {0x1401ce0, 0x10, 0xf8cf4a29c21af1eeull, 1, "frame present (counts the frames)"},
 };

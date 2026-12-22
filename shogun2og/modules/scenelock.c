@@ -26,10 +26,9 @@ static uintptr_t __attribute__((thiscall)) locked_add_hook(BYTE *node, void *a1,
     // Only the thread holding the lock changes its spin count, so no two threads set it at once.
     if (lock != node_lock || wanted != applied_spin_count) {
         EnterCriticalSection(lock);
-        if (lock != node_lock) {
-            node_lock = lock;
-            engine_spin_count = lock->SpinCount;
-        }
+        node_lock = lock;
+        // Every node's lock is made with the same count, so the first one's, not yet changed here, stands for all.
+        if (!engine_spin_count) engine_spin_count = lock->SpinCount;
         // The field's high bits are flags, so the engine's value is restored as it was rather than through the API.
         if (wanted) SetCriticalSectionSpinCount(lock, (DWORD)wanted);
         else lock->SpinCount = engine_spin_count;

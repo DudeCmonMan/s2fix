@@ -16,7 +16,8 @@
 #define LIST_MERGE_RVA 0x14e74d0
 #define POSE_FLUSH_RVA 0x14e6870
 #define SORT_A_RVA 0x14aba00
-#define FRAME_STAMP_RVA 0x17cc340
+#define ENGINE_GLOBAL_RVA 0x1c9a920
+#define FRAME_COUNTER_OFFSET 0x69ccc
 #define RENDER_ITEM_SIZE 0x138
 #define ITEM_POSE 0x128
 #define ITEM_TEXTURE 0x124
@@ -71,17 +72,20 @@ static NodeFn original_prepare_now;
 static UiModelFn original_ui_model;
 // Set while a UI model draws on main; other hooks on prepare-now hide the call site's return address.
 static int in_ui_model;
-static volatile uint64_t *frame_stamp;
 static BYTE *prepared_node;
-static uint64_t prepared_stamp;
-static uint32_t prepared_a, prepared_b, prepared_rows;
+static uint32_t prepared_frame, prepared_a, prepared_b, prepared_rows;
+
+// Moves only between two frames' drawing, so it names the frame being drawn even while main updates the next.
+static uint32_t frame_counter(void) {
+    return *(uint32_t *)(*(BYTE **)(api->engine + ENGINE_GLOBAL_RVA) + FRAME_COUNTER_OFFSET);
+}
 
 static void __attribute__((thiscall)) prepare_hook(BYTE *prepare_interface, BYTE *renderer) {
     original_prepare(prepare_interface, renderer);
-    if (GetCurrentThreadId() != *api->main_thread) return;
+    if (GetCurrentThreadId() != s2_render_thread(api)) return;
     BYTE *node = prepare_interface - 4;
     prepared_node = node;
-    prepared_stamp = *frame_stamp;
+    prepared_frame = frame_counter();
     prepared_a = *(uint32_t *)(node + LIST_A_COUNT);
     prepared_b = *(uint32_t *)(node + LIST_B_COUNT);
     prepared_rows = *(uint32_t *)(node + POSE_COUNT);
@@ -153,7 +157,7 @@ static void __attribute__((thiscall)) prepare_now_hook(BYTE *node) {
         return;
     }
     portrait_stats.calls++;
-    if (!*api->fix_enabled || !portrait_prepare || node != prepared_node || *frame_stamp != prepared_stamp || !instancing_active(node)) {
+    if (!*api->fix_enabled || !portrait_prepare || node != prepared_node || frame_counter() != prepared_frame || !instancing_active(node)) {
         portrait_stats.fallbacks++;
         original_prepare_now(node);
         return;
@@ -212,7 +216,6 @@ __declspec(dllexport) const char *s2_module_main(const S2Api *host) {
     if (mismatch) return mismatch;
     api = host;
     if (!api->main_thread) return "the host is older than this module (no main_thread)";
-    frame_stamp = (volatile uint64_t *)(api->engine + FRAME_STAMP_RVA);
     static const BYTE call_site[] = {0xff, 0x90, 0x84, 0x00, 0x00, 0x00};
     if (memcmp(api->engine + 0x10ddfdc, call_site, sizeof call_site)) return "the UI model's prepare call differs from the analysed build";
     const char *error = api->hook(api->engine + UI_MODEL_RVA, ui_model_prologue, sizeof ui_model_prologue, (const void *)ui_model_hook, (void **)&original_ui_model);

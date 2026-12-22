@@ -55,6 +55,15 @@ jobs:
           "$RUNNER_TEMP/test_pathsplit_og.exe"
           i686-w64-mingw32-gcc -O2 -Wall -Wextra -Werror -Ishogun2og -o "$RUNNER_TEMP/test_texdirect_og.exe" shogun2og/tests/test_texdirect.c -ld3d11
           "$RUNNER_TEMP/test_texdirect_og.exe"
+          OG_FLAGS="-O2 -Wall -Wextra -Werror -D__USE_MINGW_ANSI_STDIO=1 -static -msse2 -mfpmath=sse -ffp-contract=off -mstackrealign -mmemcpy-strategy=vector_loop:512:noalign,libcall:-1:noalign -Ishogun2og"
+          i686-w64-mingw32-gcc $OG_FLAGS -o "$RUNNER_TEMP/test_batchcopy_og.exe" shogun2og/tests/test_batchcopy.c
+          "$RUNNER_TEMP/test_batchcopy_og.exe"
+          i686-w64-mingw32-gcc $OG_FLAGS -o "$RUNNER_TEMP/test_sortsplit_og.exe" shogun2og/tests/test_sortsplit.c -lsynchronization
+          "$RUNNER_TEMP/test_sortsplit_og.exe"
+          i686-w64-mingw32-gcc $OG_FLAGS -o "$RUNNER_TEMP/test_fsr_og.exe" shogun2og/tests/test_fsr.c -lntdll -lsynchronization
+          "$RUNNER_TEMP/test_fsr_og.exe"
+          i686-w64-mingw32-gcc $OG_FLAGS -o "$RUNNER_TEMP/test_graphicsreset_og.exe" shogun2og/tests/test_graphicsreset.c
+          "$RUNNER_TEMP/test_graphicsreset_og.exe"
 
       - name: Build and package
         run: |
@@ -77,6 +86,8 @@ jobs:
           (cd shogun2ce && "$RUNNER_TEMP/test_campthrottle_ce.exe")
           i686-w64-mingw32-gcc $OG_FLAGS -o "$RUNNER_TEMP/test_camplabels_og.exe" shogun2og/tests/test_camplabels.c
           (cd shogun2og && "$RUNNER_TEMP/test_camplabels_og.exe")
+          i686-w64-mingw32-gcc $OG_FLAGS -o "$RUNNER_TEMP/test_scenelock_og.exe" shogun2og/tests/test_scenelock.c
+          (cd shogun2og && "$RUNNER_TEMP/test_scenelock_og.exe")
           # Both include shogun2og/tests/test_effectlists.h, the engine's effect lists.
           i686-w64-mingw32-gcc $OG_FLAGS -o "$RUNNER_TEMP/test_camphonour_og.exe" shogun2og/tests/test_camphonour.c
           (cd shogun2og && "$RUNNER_TEMP/test_camphonour_og.exe")

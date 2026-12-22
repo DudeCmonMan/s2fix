@@ -18,7 +18,7 @@
 // This process's threads only: a system-wide thread snapshot is slow on a busy desktop.
 NTSTATUS NTAPI NtGetNextThread(HANDLE process, HANDLE thread, ACCESS_MASK access, ULONG attributes, ULONG flags, PHANDLE next);
 
-#define MAX_LAYERS 4
+#define MAX_LAYERS 8
 #define MAX_OWNER 32
 #define MAX_PATCH_RECORDS 256
 

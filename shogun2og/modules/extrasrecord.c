@@ -27,17 +27,10 @@ __declspec(dllexport) volatile LONG bulk_enabled = 1;
 __declspec(dllexport) volatile LONG64 bulk_loops, bulk_records;
 
 static const BYTE extras_loop_prologue[] = {0x53, 0x8b, 0xd9, 0x8b, 0x4c, 0x24, 0x08};
+static const S2Api *api;
 static BYTE *engine;
 static volatile LONG *fix_enabled;
 static ExtrasLoopFn original_extras_loop;
-// The bulk record writes the recorder and bucket count directly, so only main (the first caller) may take it.
-static volatile LONG main_thread;
-
-static BOOL on_main_thread(void) {
-    LONG self = (LONG)GetCurrentThreadId();
-    InterlockedCompareExchange(&main_thread, self, 0);
-    return main_thread == self;
-}
 
 static void *method(void *object, int offset) {
     return (*(void ***)object)[offset / 4];
@@ -75,14 +68,16 @@ static void bulk_extras_loop(BYTE *queue, void *pass) {
     bulk_records += count;
 }
 
+// The bulk record writes the recorder and bucket count directly, so only the one thread drawing the frame may take it.
 static void __attribute__((thiscall)) extras_loop_hook(BYTE *queue, void *pass) {
-    if (!*fix_enabled || !bulk_enabled || !on_main_thread()) original_extras_loop(queue, pass);
+    if (!*fix_enabled || !bulk_enabled || GetCurrentThreadId() != s2_render_thread(api)) original_extras_loop(queue, pass);
     else bulk_extras_loop(queue, pass);
 }
 
-__declspec(dllexport) const char *s2_module_main(const S2Api *api) {
-    const char *mismatch = S2_CHECK_ENGINE(api, extrasrecord_checks);
+__declspec(dllexport) const char *s2_module_main(const S2Api *host) {
+    const char *mismatch = S2_CHECK_ENGINE(host, extrasrecord_checks);
     if (mismatch) return mismatch;
+    api = host;
     engine = api->engine;
     fix_enabled = api->fix_enabled;
     const char *error = api->hook(engine + EXTRAS_LOOP_RVA, extras_loop_prologue, sizeof extras_loop_prologue, (const void *)extras_loop_hook,

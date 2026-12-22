@@ -62,7 +62,6 @@
 #define ENGINE_RVA 0x1c9a920
 #define SCENE_OFFSET 0x1c
 #define FRAME_COUNTER_OFFSET 0x69ccc
-#define FRAME_STAMP_RVA 0x17cc340
 #define LIBRARY_OFFSET 0xb18
 #define LIBRARY_SIZE 0x6ccb4
 #define SINGLE_RECORDER_VTABLE_RVA 0x175b1a0
@@ -545,7 +544,7 @@ static BattleViewUpdateFn original_battle_view_update;
 static void *immediate_lock;
 static BOOL immediate_lock_failed, protected_before, protection_logged;
 static PrepareStats prepare_stats[PREPARE_MODES];
-static uint64_t prepare_stamp;
+static uint32_t prepare_frame;
 static uint64_t update_sequence, prepared_after;
 static BYTE *frame_nodes[EARLY_NODES];
 static int frame_node_count;
@@ -564,8 +563,8 @@ static struct {
 static BYTE *verify_records[2];
 static size_t verify_capacity[2];
 static void *original_draws[DRAW_SLOTS];
-static volatile uint64_t *frame_stamp;
-static uint64_t last_stamp, enabled_frames;
+static uint32_t last_drawn_frame;
+static uint64_t enabled_frames;
 static Worker *workers[MAX_WORKERS];
 static volatile LONG worker_count;
 static const char *worker_error;
@@ -603,7 +602,7 @@ static struct {
     uint32_t record_count, buffer_count, data_bytes, epoch;
     LibraryBuffer buffers[LIBRARY_BUFFERS];
     uint32_t index[2 * LIBRARY_BUFFERS];
-    uint64_t checked_stamp;
+    uint32_t checked_frame;
     uint32_t slot_offsets[MAX_LIBRARY_SLOTS];
     volatile LONG slot_count;
     uint32_t snapshot_slots;
@@ -646,6 +645,7 @@ static BYTE *library_shared(void) {
     return *(BYTE **)(*(BYTE **)(engine + ENGINE_RVA) + SCENE_OFFSET) + LIBRARY_OFFSET;
 }
 
+// Moves only between two frames' drawing, so it names the frame being drawn even while main updates the next.
 static uint32_t frame_counter(void) {
     return *(uint32_t *)(*(BYTE **)(engine + ENGINE_RVA) + FRAME_COUNTER_OFFSET);
 }
@@ -792,7 +792,7 @@ static BOOL library_holds(void) {
 // On main at a split: rebuilt if the parameters moved (checked once a frame); snapshots what every range starts from.
 static BOOL prepare_contexts(void) {
     if (contexts.failed) return FALSE;
-    if (!contexts.record_count || (*frame_stamp != contexts.checked_stamp && !library_holds())) {
+    if (!contexts.record_count || (frame_counter() != contexts.checked_frame && !library_holds())) {
         if (contexts.record_count) api->log_line("overhaul: paramcontexts: the shader library's parameters moved; its copies are rebuilt");
         if (!build_library()) {
             contexts.failed = TRUE;
@@ -801,7 +801,7 @@ static BOOL prepare_contexts(void) {
             return FALSE;
         }
     }
-    contexts.checked_stamp = *frame_stamp;
+    contexts.checked_frame = frame_counter();
     if (!contexts.slot_snapshot && !(contexts.slot_snapshot = malloc(MAX_LIBRARY_SLOTS * SHADER_TEXTURE_SIZE))) {
         api->log_line("overhaul: out of memory for the library's texture slots");
         __builtin_trap();
@@ -1296,8 +1296,8 @@ static void count_draw(uint64_t instances, uint64_t elements) {
         return;
     }
     WorkCounts *counts = &work[ab_mode()];
-    if (*frame_stamp != last_stamp) {
-        last_stamp = *frame_stamp;
+    if (frame_counter() != last_drawn_frame) {
+        last_drawn_frame = frame_counter();
         counts->frames++;
         if (overhaul_on()) enabled_frames++;
     }
@@ -2211,6 +2211,7 @@ static void run_range(Worker *worker, ViewSlot *slot, Range *range) {
 
 static DWORD WINAPI worker_main(LPVOID parameter) {
     Worker *worker = parameter;
+    s2_thread_draws(api);
     // Main may kick this worker's first range before the thread runs, so it starts from the generation main saw.
     LONG seen = worker->started_at_generation;
     for (;;) {
@@ -2264,7 +2265,7 @@ static BOOL start_workers(int wanted, ID3D11DeviceContext *immediate) {
     if (!device) {
         ID3D11DeviceContext_GetDevice(immediate, &device);
         if (ID3D11Device_GetCreationFlags(device) & D3D11_CREATE_DEVICE_SINGLETHREADED) {
-            worker_error = "the device is single-threaded (multithreaded_device=0, or s2fix was loaded after the game created it)";
+            worker_error = "the device is single-threaded (multithreaded_rendering=0, or s2fix was loaded after the game created it)";
             api->log_line("overhaul: no workers: %s", worker_error);
             return FALSE;
         }
@@ -2520,7 +2521,7 @@ static BYTE split_execute(BYTE *context, BYTE *renderer, BYTE *view, int64_t gro
 }
 
 static BYTE __attribute__((thiscall)) execute_hook(BYTE *context, BYTE *renderer, BYTE *view) {
-    if (current_worker() || GetCurrentThreadId() != *api->main_thread) return original_execute(context, renderer, view);
+    if (current_worker() || GetCurrentThreadId() != s2_render_thread(api)) return original_execute(context, renderer, view);
     join_early();
     if (!overhaul_on() && !measuring && !ahead.view) return original_execute(context, renderer, view);
     uint32_t type = ((ViewTypeFn)method(view, 0x30))(view);
@@ -2628,7 +2629,7 @@ static void cancel_record_ahead(Timers *timer) {
 }
 
 static void __attribute__((thiscall)) record_queues_hook(BYTE *view) {
-    if (ahead.view && GetCurrentThreadId() == *api->main_thread) {
+    if (ahead.view && GetCurrentThreadId() == s2_render_thread(api)) {
         Timers *timer = &timers[ab_mode()];
         if (ahead.skip_reset || view != ahead.view || *(uint32_t *)(view + CASCADE_INDEX) != ahead.cascade) {
             cancel_record_ahead(timer);
@@ -2644,7 +2645,7 @@ static void __attribute__((thiscall)) record_queues_hook(BYTE *view) {
 
 // The first reset after a record ahead would empty its buckets; a second means the record ahead is gone.
 static void __attribute__((thiscall)) reset_buckets_hook(BYTE *context) {
-    if (ahead.view && GetCurrentThreadId() == *api->main_thread) {
+    if (ahead.view && GetCurrentThreadId() == s2_render_thread(api)) {
         if (ahead.skip_reset) {
             ahead.skip_reset = FALSE;
             return;
@@ -2791,7 +2792,7 @@ static void __attribute__((thiscall)) node_flush_hook(BYTE *list) {
     original_node_flush(list);
 }
 
-// Render lists and poses are complete here and the UI update runs next, so the prepares can overlap it.
+// Lists and poses are complete here, so prepares run beside the UI update; not in overlapped frames, still drawn from.
 static void __attribute__((thiscall)) battle_view_update_hook(BYTE *battle_view, void *argument) {
     if (GetCurrentThreadId() != *api->main_thread) {
         original_battle_view_update(battle_view, argument);
@@ -2802,7 +2803,7 @@ static void __attribute__((thiscall)) battle_view_update_hook(BYTE *battle_view,
     original_battle_view_update(battle_view, argument);
     BOOL continuing = frame_node_count && prepared_after == update_sequence;
     update_sequence++;
-    if (!overhaul_on() || !overhaul_early_prepare || enabled_frames < WARMUP_FRAMES || !continuing) return;
+    if (!overhaul_on() || !overhaul_early_prepare || *api->frames_overlap || enabled_frames < WARMUP_FRAMES || !continuing) return;
     int count = 0;
     for (int i = 0; i < frame_node_count; i++) {
         BYTE *node = frame_nodes[i];
@@ -2825,15 +2826,15 @@ static EarlyNode *early_slot(const BYTE *node) {
 }
 
 static void __attribute__((thiscall)) prepare_hook(BYTE *prepare_interface, BYTE *renderer) {
-    if (GetCurrentThreadId() != *api->main_thread) {
+    if (GetCurrentThreadId() != s2_render_thread(api)) {
         original_prepare(prepare_interface, renderer);
         return;
     }
     BYTE *node = prepare_interface - 4;
     PrepareStats *stats = &prepare_stats[prepare_mode()];
     LONGLONG started = now_ticks();
-    if (*frame_stamp != prepare_stamp) {
-        prepare_stamp = *frame_stamp;
+    if (frame_counter() != prepare_frame) {
+        prepare_frame = frame_counter();
         stats->frames++;
         frame_node_count = 0;
         prepared_after = update_sequence;
@@ -2883,7 +2884,7 @@ static void __attribute__((thiscall)) prepare_hook(BYTE *prepare_interface, BYTE
 
 // Before any view renders, the early prepare is joined even if the node's prepare does not come this frame.
 static void __attribute__((thiscall)) prepare_queues_hook(BYTE *scene, BYTE *renderer) {
-    if (GetCurrentThreadId() == *api->main_thread) join_early();
+    if (GetCurrentThreadId() == s2_render_thread(api)) join_early();
     original_prepare_queues(scene, renderer);
 }
 
@@ -3031,7 +3032,6 @@ __declspec(dllexport) const char *s2_module_main(const S2Api *s2) {
     api = s2;
     engine = api->engine;
     if (!api->main_thread) return "the host is older than this module (no main_thread)";
-    frame_stamp = (volatile uint64_t *)(engine + FRAME_STAMP_RVA);
     sort_bucket = (SortBucketFn)(engine + SORT_BUCKET_RVA);
     stream_in = (StreamInFn)(engine + STREAM_IN_RVA);
     contexts.slot_marks = calloc(LIBRARY_SIZE / 4, 1);
@@ -3106,6 +3106,8 @@ __declspec(dllexport) const char *s2_module_main(const S2Api *s2) {
     if (!error) error = patch_slot(get_renderer_slot, (void *)get_renderer_hook, NULL);
     if (error) return error;
     api->on_graphics_reset(graphics_rebuild_starts, NULL);
+    // The last early prepare before frames overlap: from here on its frame is drawn while main updates.
+    api->on_frame_handoff(join_early);
     api->register_switch("overhaul", &overhaul_enabled, overhaul_report);
     api->register_switch("autobalance", &overhaul_autobalance, overhaul_report);
     api->register_switch("texturecopies", &overhaul_texture_copies, overhaul_report);

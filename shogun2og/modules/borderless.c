@@ -5,9 +5,7 @@
 #include <wchar.h>
 #include <windowsx.h>
 
-// Borderless: the game windowed whatever its display setting (exclusive fullscreen keeps the blt model), in a frameless
-// window covering its monitor, rendering at the chosen resolution scaled by DXGI; clip_cursor keeps edge scrolling from
-// pushing the cursor onto another monitor.
+// Windowed and borderless whatever the display setting, as exclusive fullscreen keeps the blt model.
 #define WINDOW_RVA 0x1c9a938
 #define SETTINGS_RVA 0x1c9a924
 #define SETTINGS_WINDOWED_OFFSET 0x1c
@@ -212,7 +210,7 @@ static void read_settings(void) {
     }
     wcscat(path, L"\\s2prof.ini");
     borderless_wanted = GetPrivateProfileIntW(L"window", L"borderless", 1, path) != 0;
-    clip_wanted = GetPrivateProfileIntW(L"window", L"clip_cursor", 0, path) != 0;
+    clip_wanted = GetPrivateProfileIntW(L"window", L"keep_mouse_on_monitor", 1, path) != 0;
 }
 
 __declspec(dllexport) const char *s2_module_main(const S2Api *host) {

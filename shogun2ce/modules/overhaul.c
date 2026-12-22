@@ -437,7 +437,7 @@ typedef struct {
     ID3D11CommandList *list;
 } Submission;
 
-// Mirrors s2fix's wrapped context (wrap_context=1), which forwards every method to current.
+// Mirrors s2fix's wrapped context (wrap_graphics_context=1), which forwards every method to current.
 typedef struct {
     void *const *vtable;
     ID3D11DeviceContext *current, *immediate;
@@ -594,7 +594,7 @@ __declspec(dllexport) volatile LONG overhaul_packets;
 __declspec(dllexport) volatile LONG overhaul_prepare_split = 1;
 // 1 uploads deferred lists into CB copies: mapping the engine's own buffers there made main's later maps wait.
 __declspec(dllexport) volatile LONG overhaul_cb_copies = 1;
-// 1 lets main record the next view while workers draw (needs wrap_context=1); from the next frame, implies packets.
+// 1 lets main record the next view while workers draw (needs wrap_graphics_context=1); from the next frame, implies packets.
 __declspec(dllexport) volatile LONG overhaul_overlap;
 // 1 sets each split view's range ends from last frame's range times, instead of overhaul_main_share.
 __declspec(dllexport) volatile LONG overhaul_autobalance = 1;
@@ -3001,7 +3001,7 @@ static BOOL start_workers(int wanted, ID3D11DeviceContext *immediate) {
     if (!device) {
         ID3D11DeviceContext_GetDevice(immediate, &device);
         if (ID3D11Device_GetCreationFlags(device) & D3D11_CREATE_DEVICE_SINGLETHREADED) {
-            worker_error = "the device is single-threaded (multithreaded_device=0, or s2fix did not hold the device's creation: see the log's device "
+            worker_error = "the device is single-threaded (multithreaded_rendering=0, or s2fix did not hold the device's creation: see the log's device "
                            "creation line)";
             api->log_line("overhaul: no workers: %s", worker_error);
             return FALSE;
@@ -3034,7 +3034,7 @@ static BOOL start_workers(int wanted, ID3D11DeviceContext *immediate) {
         if (FAILED(result)) {
             static char error[160];
             snprintf(error, sizeof error, "CreateDeferredContext failed: 0x%08lx%s", (unsigned long)result,
-                     result == DXGI_ERROR_INVALID_CALL ? " (a single-threaded device: multithreaded_device=0, or s2fix did not hold the device's creation)" : "");
+                     result == DXGI_ERROR_INVALID_CALL ? " (a single-threaded device: multithreaded_rendering=0, or s2fix did not hold the device's creation)" : "");
             worker_error = error;
             api->log_line("overhaul: no more workers: %s", worker_error);
             _aligned_free(worker);
@@ -3484,7 +3484,7 @@ static BOOL overlap_ready(BYTE *renderer) {
     HMODULE module;
     if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, vtable, &module) ||
         (void *)GetProcAddress(module, "wrapped_context_vtable") != vtable) {
-        api->log_line("overhaul: overlap needs the wrapped context; set wrap_context=1 in s2prof.ini");
+        api->log_line("overhaul: overlap needs the wrapped context; set wrap_graphics_context=1 in s2prof.ini");
         return FALSE;
     }
     ID3D11DeviceContext *deferred;

@@ -96,9 +96,6 @@ static void read_limits(void) {
         if (slash) *slash = 0;
     }
     wcscat(path, L"\\s2prof.ini");
-    // Deprecated: the one cap of older inis, the default for both.
-    read_key(path, L"fps_limit", &battle_fps_limit);
-    campaign_fps_limit = battle_fps_limit;
     read_key(path, L"battle_fps_limit", &battle_fps_limit);
     read_key(path, L"campaign_fps_limit", &campaign_fps_limit);
 }

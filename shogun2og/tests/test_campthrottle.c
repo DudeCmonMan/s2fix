@@ -22,7 +22,7 @@ static const struct {
 
 static BYTE *engine;
 static volatile LONG fixes_on = 1, *throttle_flag, *verify_flag;
-static volatile DWORD main_thread;
+static volatile DWORD main_thread, render_thread;
 static int failures, checks;
 static LONG check_runs;
 static BYTE answers[MAX_CONTEXTS];
@@ -109,7 +109,7 @@ static BOOL ask_within_period(CheckFn ask, int index, BYTE new_answer, BYTE *ans
 
 // hz NULL: no ini at all. The calls are put back first, so each value installs afresh.
 static const char *install(const wchar_t *hz) {
-    if (hz) WritePrivateProfileStringW(L"campthrottle", L"hz", hz, INI);
+    if (hz) WritePrivateProfileStringW(L"settlements", L"settlement_build_checks_per_second", hz, INI);
     else DeleteFileW(INI);
     for (size_t i = 0; i < sizeof sites / sizeof *sites; i++) memcpy(engine + sites[i].rva, sites[i].bytes, 5);
     throttle_flag = verify_flag = NULL;
@@ -136,7 +136,7 @@ int main(void) {
     DeleteFileW(INI);
     CopyFileW(L"modules\\campthrottle.dll", FOLDER L"\\fixes\\campthrottle.dll", FALSE);
     api = (S2Api){.engine = engine, .fix_enabled = &fixes_on, .log_line = log_line, .patch = patch, .register_switch = register_switch,
-                  .main_thread = &main_thread, .check_engine = check_engine};
+                  .main_thread = &main_thread, .check_engine = check_engine, .render_thread = &render_thread};
     HMODULE module = LoadLibraryW(FOLDER L"\\fixes\\campthrottle.dll");
     module_main = module ? (S2ModuleMain)(void *)GetProcAddress(module, "s2_module_main") : NULL;
     uint32_t *hz = module ? (uint32_t *)(void *)GetProcAddress(module, "throttle_hz") : NULL;

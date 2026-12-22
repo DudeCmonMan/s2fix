@@ -38,15 +38,15 @@ static const BYTE device_code[] = {0x8a, 0x44, 0x24, 0x20, 0xc3};
 static const struct {
     const wchar_t *mode;
     const char *ini;
-} runs[] = {{L"windowed", "[window]\r\nborderless=1\r\nclip_cursor=0\r\n"},
+} runs[] = {{L"windowed", "[window]\r\nborderless=1\r\nkeep_mouse_on_monitor=0\r\n"},
             // An ini from before the borderless key.
-            {L"fullscreen", "[window]\r\nclip_cursor=0\r\n"},
-            {L"off", "[window]\r\nborderless=0\r\nclip_cursor=0\r\n"},
-            {L"late", "[window]\r\nborderless=1\r\nclip_cursor=0\r\n"}};
+            {L"fullscreen", "[window]\r\nkeep_mouse_on_monitor=0\r\n"},
+            {L"off", "[window]\r\nborderless=0\r\nkeep_mouse_on_monitor=0\r\n"},
+            {L"late", "[window]\r\nborderless=1\r\nkeep_mouse_on_monitor=0\r\n"}};
 
 static BYTE *engine;
 static volatile LONG fix_enabled = 1;
-static volatile DWORD main_thread;
+static volatile DWORD main_thread, render_thread;
 static BYTE settings[0x40], device[0x100];
 static int failures;
 
@@ -171,7 +171,8 @@ static int child(const wchar_t *folder, const wchar_t *mode) {
                  .register_switch = register_switch,
                  .patch = patch,
                  .main_thread = &main_thread,
-                 .check_engine = check_engine};
+                 .check_engine = check_engine,
+                 .render_thread = &render_thread};
     const char *error = module_main ? module_main(&api) : "cannot load the module";
     printf("module: %s\n", error ? error : "installed");
     if (off) expect(error && !strncmp(error, "off", 3), "borderless=0 turns it off");

@@ -53,8 +53,7 @@ typedef struct {
 
 static int failures, checks, scene_changes;
 static const char *running;
-static BYTE engine_object[0x40];
-static uint64_t stamp = 1;
+static BYTE engine_object[FRAME_COUNTER_OFFSET + 4];
 static void *effect_vtable[0x5c / 4];
 static void **effect = effect_vtable;
 static BYTE *written;
@@ -69,7 +68,10 @@ static void test_log(const char *format, ...) {
     printf("  log: %s\n", line);
 }
 
-static const S2Api test_api = {.log_line = test_log};
+static volatile DWORD test_main_thread, test_render_thread;
+static volatile LONG test_fixes = 1, test_overlap;
+static S2Api test_api = {.fix_enabled = &test_fixes, .log_line = test_log, .main_thread = &test_main_thread, .render_thread = &test_render_thread,
+                         .frames_overlap = &test_overlap};
 
 static LONG CALLBACK fault(EXCEPTION_POINTERS *exception) {
     if (exception->ExceptionRecord->ExceptionCode != EXCEPTION_ACCESS_VIOLATION) return EXCEPTION_CONTINUE_SEARCH;
@@ -196,7 +198,6 @@ static void lookalike_parameter(void) {
     *(BYTE **)(library + 0x3000) = engine + PLAIN_PARAMETER_RVA;
     *(BYTE **)(library + 0x3000 + 0xc) = holder;
     *(BYTE **)(library + 0x3000 + 0x14) = (BYTE *)5;
-    frame_stamp = &stamp;
     check(prepare_contexts(), "the scan finds the library's parameters");
     check(contexts.record_count == 3 && contexts.buffer_count == 2, "three parameters in two buffers, the lookalike left out");
     BOOL shadows = TRUE;
@@ -206,6 +207,11 @@ static void lookalike_parameter(void) {
     check(a >= 0 && b >= 0 && *(float *)(contexts.snapshot + contexts.buffers[a].data_offset) == 3.0f &&
               *(float *)(contexts.snapshot + contexts.buffers[b].data_offset + 20) == 7.0f,
           "the snapshot holds the shadows' values");
+    uint32_t epoch = contexts.epoch;
+    *(BYTE **)(library + 0x2200 + 0x14) = second.shadow + 24;
+    check(prepare_contexts() && contexts.epoch == epoch, "the parameters are checked once a frame");
+    ++*(uint32_t *)(engine_object + FRAME_COUNTER_OFFSET);
+    check(prepare_contexts() && contexts.epoch == epoch + 1, "a parameter that moved is found once the frame counter has");
 }
 
 static BYTE borrows_flag;
@@ -311,10 +317,76 @@ static void borrowed_streams(void) {
     workers[0] = NULL;
 }
 
+static int counted_resets;
+
+static void __attribute__((thiscall)) counted_reset(BYTE *context) {
+    (void)context;
+    counted_resets++;
+}
+
+static DWORD WINAPI reset_on_thread(LPVOID context) {
+    reset_buckets_hook(context);
+    return 0;
+}
+
+// The record ahead is the drawing thread's: main, or the render thread while one draws.
+static void record_ahead_thread(void) {
+    running = "the record ahead's thread";
+    static BYTE view, context;
+    original_reset_buckets = counted_reset;
+    test_main_thread = GetCurrentThreadId();
+    ahead.view = &view;
+    ahead.skip_reset = TRUE;
+    reset_buckets_hook(&context);
+    check(!counted_resets && !ahead.skip_reset, "with no render thread, main skips the first reset after a record ahead");
+    DWORD id;
+    HANDLE thread = CreateThread(NULL, 0, reset_on_thread, &context, CREATE_SUSPENDED, &id);
+    test_render_thread = id;
+    ahead.skip_reset = TRUE;
+    reset_buckets_hook(&context);
+    check(counted_resets == 1 && ahead.skip_reset, "while a render thread draws, main's reset runs and leaves the record ahead alone");
+    ahead.skip_reset = TRUE;
+    ResumeThread(thread);
+    WaitForSingleObject(thread, INFINITE);
+    CloseHandle(thread);
+    check(counted_resets == 1 && !ahead.skip_reset, "the render thread skips it");
+    test_render_thread = 0;
+    ahead.view = NULL;
+}
+
+static void __attribute__((thiscall)) view_updated(BYTE *battle_view, void *argument) {
+    (void)battle_view, (void)argument;
+}
+
+// Getting ready for a frame's early prepares empties their list; a node of another class then has none.
+static BOOL early_prepare_starts(void) {
+    static BYTE other_node[8];
+    early.count = 1;
+    frame_nodes[0] = other_node, frame_node_count = 1;
+    prepared_after = update_sequence;
+    battle_view_update_hook(NULL, NULL);
+    return !early.count;
+}
+
+static void early_prepare_and_overlap(void) {
+    running = "the early prepare";
+    original_battle_view_update = view_updated;
+    test_main_thread = GetCurrentThreadId();
+    overhaul_early_prepare = 1;
+    enabled_frames = WARMUP_FRAMES;
+    check(early_prepare_starts(), "the early prepare starts after the update while frames are drawn in turn");
+    test_overlap = 1;
+    check(!early_prepare_starts(), "while frames overlap it doesn't: its nodes are still being drawn");
+    test_overlap = 0;
+    check(early_prepare_starts(), "and starts again after");
+    overhaul_early_prepare = 0;
+}
+
 int main(int argc, char **argv) {
     int only = argc > 1 ? atoi(argv[1]) : 0;
     AddVectoredExceptionHandler(1, fault);
     api = &test_api;
+    test_api.drawing_slot = TlsAlloc();
     engine = VirtualAlloc(NULL, ENGINE_RVA + 4, MEM_RESERVE, PAGE_NOACCESS);
     VirtualAlloc(engine + ENGINE_RVA, 4, MEM_COMMIT, PAGE_READWRITE);
     *(BYTE **)(engine + ENGINE_RVA) = engine_object;
@@ -328,6 +400,8 @@ int main(int argc, char **argv) {
     if (!only || only == 2) stale_reference();
     if (!only || only == 3) lookalike_parameter();
     if (!only || only == 4) borrowed_streams();
+    if (!only || only == 5) record_ahead_thread();
+    if (!only || only == 6) early_prepare_and_overlap();
     printf("test_overhaul: %d checks, %d failures\n", checks, failures);
     return failures != 0;
 }

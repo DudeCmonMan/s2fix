@@ -8,3 +8,8 @@ static const S2Check walksplit_checks[] = {
     {0x14e74d0, 0x10, 0x3a7dfa687ccb38b6ull, 1, "list merge"},
     {0x14ef000, 0x10, 0x9f09064b20d61d52ull, 1, "alternate record"},
 };
+
+static const S2Check rigidsplit_checks[] = {
+    {0x14bbdf0, 0x181, 0xcfafecad3397ff3aull, 0, "list B record"},
+    {0x14ab800, 0x10, 0x1859751dc6ef3ce1ull, 1, "list B sort"},
+};

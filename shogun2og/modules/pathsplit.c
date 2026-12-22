@@ -468,7 +468,7 @@ static BOOL verify_in_ini(void) {
         if (slash) *slash = 0;
     }
     wcscat(path, L"\\s2prof.ini");
-    return GetPrivateProfileIntW(L"pathsplit", L"verify", 0, path) != 0;
+    return GetPrivateProfileIntW(L"pathsplit", L"verify_battle_triangulation", 0, path) != 0;
 }
 
 static void call_at(BYTE *code, size_t at, BYTE *site, const void *target) {

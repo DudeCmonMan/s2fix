@@ -78,7 +78,9 @@
 #define EFFECTS_POSTPASS_SLOT_RVA 0x176b10c
 #define SCENE_OFFSET 0x1c
 #define VIEW_SCENE_OFFSET 0x38
-#define SCENE_CAMERA_OFFSET 0x14
+// The scene's camera and time getters, which answer what the frame being drawn was made with.
+#define SCENE_CAMERA_SLOT (0x1c / 4)
+#define SCENE_TIME_SLOT (0xc4 / 4)
 #define SCENE_GBUFFER_VIEW_OFFSET 0x3cc
 #define GBUFFER_DEPTH_OFFSET 0x5c
 #define CAMERA_VIEW_PROJECTION_SLOT (0xdc / 4)
@@ -117,7 +119,6 @@
 #define WIND_BLOCK_OFFSET 0x1004
 // wind_VS's wind_direction: the float2 parameter at +0x28, its value pointer at +0x28.
 #define WIND_DIRECTION_VALUE 0x50
-#define SCENE_TIME_OFFSET 0x328
 // The G-buffer view makes its targets in 0x114859b0 (thiscall view, again at an AA change); vtbl+0x70 hands out target i
 // and +0x78 their count. With readable depth, indices 3 and 4 are free for the objects' motion and its depth stamp.
 #define GBUFFER_TARGETS_RVA 0x14859b0
@@ -217,14 +218,15 @@
 #define BANNER_SLOT_BIAS 2
 #define BANNER_BITS 12
 #define BANNER_SLOTS (1 << BANNER_BITS)
-// Cloth (standard bearers' flags): the item's CPU vertices (0x20 bytes, position first) are handed to the dynamic node's
-// add each frame from the same array, which the mesh's gather copies from mesh+0x8c.
+// Cloth vertices are 0x20 bytes, position first; the node's record sets mesh+0x8c, which the mesh's gather copies from.
 #define CLOTH_SHADER_CALL_RVA 0x13ab4b5
 #define CLOTH_SHADER_CTOR_RVA 0x1394de0
 #define CLOTH_SHADER_FORMAT 0xa04
 #define CLOTH_STRIDE_RVA 0x14e9c3a
 #define CLOTH_ADD_SLOT_RVA 0x176c180
 #define CLOTH_GATHER_SLOT_RVA 0x176bbe0
+#define CLOTH_MESH_COUNT 0x248
+#define CLOTH_MESHES 0x24c
 #define CLOTH_MESH_VERTICES 0x8c
 #define CLOTH_VERTEX_COUNT_SLOT (0x38 / 4)
 #define CLOTH_VERTEX 0x20
@@ -270,13 +272,17 @@
 #define ITEM_SOURCE_WORLD 0x144
 #define WORLD_BYTES 48
 #define RIGID_RECORD_BYTES 0x44
+// A rigid list item's instance data, which the list's getter answers.
+#define RIGID_ITEM_INSTANCE 0xc
 #define BONE_BYTES 48
 #define PREVIOUS_BONES 4096
 #define SOLDIER_BITS 16
 #define SOLDIER_SLOTS (1 << SOLDIER_BITS)
 #define PALETTE_SLOTS SOLDIER_SLOTS
-#define WORLD_SLOTS 0x10000
 #define SOLDIER_PARTS 24
+#define DEFAULT_SOLDIER_LIMIT 5000
+// Address space is short, and each history holds room for every soldier.
+#define MOST_SOLDIERS 20000
 #define NO_HISTORY 0xffffffffu
 // At native resolution; upscaling takes FSR's own length for its ratio when that is longer.
 #define JITTER_PHASES 32
@@ -302,6 +308,8 @@ typedef BYTE(__attribute__((thiscall)) *ViewPassFn)(BYTE *view);
 typedef BYTE(__attribute__((thiscall)) *SamplerCreateFn)(BYTE *wrapper);
 typedef BYTE *(__attribute__((thiscall)) *ScreenTextureFn)(BYTE *scene);
 typedef void(__attribute__((thiscall)) *MatrixFn)(BYTE *camera, float *out);
+typedef BYTE *(__attribute__((thiscall)) *SceneCameraFn)(BYTE *scene);
+typedef float(__attribute__((thiscall)) *SceneTimeFn)(BYTE *scene);
 // The engine's shader parameters: vtable, 0, name, owner block, version, storage, then the type's own fields.
 typedef struct {
     void *vtable;
@@ -388,8 +396,7 @@ typedef void(__attribute__((thiscall)) *BatchFn)(BYTE *node, const DWORD *handle
                                                  BYTE *masks, const float *values);
 typedef DWORD(__attribute__((thiscall)) *PoseAppendFn)(BYTE *list, BYTE **palette, DWORD parallel);
 typedef void(__attribute__((thiscall)) *AppendFn)(BYTE *node, BYTE *item, DWORD parallel);
-// A frame's soldiers (keyed by tracker), their parts' worlds in emission order and their bones; each frame writes one of
-// two and reads the other.
+// Keyed by tracker, parts in emission order; each frame writes its own and reads the one before.
 typedef struct {
     float world[12];
     BYTE *mesh;
@@ -420,7 +427,6 @@ typedef struct {
     Soldier soldiers[SOLDIER_SLOTS];
     BYTE *volatile palette_keys[PALETTE_SLOTS];
     Soldier *volatile palette_owners[PALETTE_SLOTS];
-    PartWorld worlds[WORLD_SLOTS];
     volatile LONG worlds_used, touched, full;
     float *bones;
     DWORD bones_used, bones_capacity;
@@ -435,6 +441,7 @@ typedef struct {
     Projectile projectiles[PROJECTILE_SLOTS / 2];
     WORD by_view[PROJECTILE_SLOTS], by_index[PROJECTILE_SLOTS];
     DWORD projectile_count;
+    PartWorld worlds[];
 } History;
 typedef struct {
     BOOL active;
@@ -491,6 +498,7 @@ static const S2Api *api;
 static BYTE *engine;
 static BOOL enabled, group_ok, layout_ok, start_failed, failure_shown, failure_rebuild;
 static float sharpness;
+static DWORD soldier_limit;
 static D3D_FEATURE_LEVEL logged_level;
 static AaGetterFn original_aa_getter;
 static FramePresentFn original_frame_present;
@@ -553,7 +561,7 @@ static ID3D11Texture2D *fsr_target;
 // Whether the samplers made since the last rebuild got the mip bias.
 static LONG bias_applied = 1;
 static LONG samplers_biased, samplers_seen;
-// Main thread only, per frame.
+// Per frame, by its drawing and then its present.
 static BOOL window_open;
 // FSR runs after the particles (point B) when the effects views ran last frame, with a copy of the colour from before
 // them for the reactive mask; else at point A.
@@ -582,19 +590,20 @@ static TargetSlotFn original_alpha_target;
 static CountSlotFn original_alpha_count;
 static ID3D11Texture2D *fsr_velocity;
 static LONG shaders_served;
-static History *histories[2];
-static volatile LONG history_index;
+// Newest first: the one being updated and the two before it, the last in use only while frames overlap.
+static History *histories[3];
 static DWORD tracker_slot, history_frame = 1;
 static TrackerContext *volatile contexts[MAX_CONTEXTS];
 static volatile LONG context_count;
-static BYTE *batch_trackers[BATCH_SOLDIERS];
-static DWORD batch_recorded;
+__declspec(dllexport) BYTE *batch_trackers[BATCH_SOLDIERS];
+__declspec(dllexport) DWORD batch_recorded;
 static BYTE *volatile batch_worlds;
 static volatile DWORD batch_count;
 static BatchFn original_batch;
 static ImposterAddFn original_imposter_add;
 static ImposterWriterFn original_imposter_writer;
-static ImposterMove imposter_moves[IMPOSTER_SLOTS];
+// By the frame's parity: one frame's are drawn while the next one's are noted.
+static ImposterMove imposter_moves[2][IMPOSTER_SLOTS];
 static void *banner_gatherer_vtable[GATHERER_VTABLE_ENTRIES];
 static void *original_banner_gatherer_vtable;
 static BannerSubmitFn original_banner_submit;
@@ -616,6 +625,11 @@ static volatile LONG full_tables;
 
 static BYTE *engine_object(void) {
     return *(BYTE **)(engine + ENGINE_GLOBAL_RVA);
+}
+
+// Asked by the work done, not by thread: the engine's task workers run both the update's and the drawing's.
+static int drawn_behind(void) {
+    return *api->frames_overlap != 0;
 }
 
 static BYTE *render_device(void) {
@@ -648,6 +662,7 @@ static BOOL fsr_drawing(void) {
 
 // A history table filled up: what doesn't fit keeps previous = current.
 static void table_full(LONG bit, const char *what) {
+    if (full_tables & bit) return;
     if (!(InterlockedOr(&full_tables, bit) & bit)) api->log_line("fsr: the %s history is full; the rest get no motion of their own", what);
 }
 
@@ -681,11 +696,12 @@ static void read_settings(void) {
     wchar_t *slash = wcsrchr(path, L'\\');
     if (slash) *slash = 0;
     wcscat(path, L"\\s2prof.ini");
-    enabled = GetPrivateProfileIntW(L"fsr", L"enabled", 1, path) != 0;
-    GetPrivateProfileStringW(L"fsr", L"sharpness", L"0.5", text, sizeof text / sizeof *text, path);
+    enabled = GetPrivateProfileIntW(L"fsr", L"enable_fsr", 1, path) != 0;
+    GetPrivateProfileStringW(L"fsr", L"fsr_sharpness", L"0.5", text, sizeof text / sizeof *text, path);
     sharpness = (float)wcstod(text, NULL);
     if (!(sharpness > 0)) sharpness = 0;
     if (sharpness > 1) sharpness = 1;
+    soldier_limit = min(GetPrivateProfileIntW(L"fsr", L"fsr_soldier_limit", DEFAULT_SOLDIER_LIMIT, path), MOST_SOLDIERS);
 }
 
 static void fsr_log(const char *line) {
@@ -796,7 +812,7 @@ static BYTE __attribute__((thiscall)) frame_present_hook(BYTE *object) {
         MessageBoxW(NULL, FAILED_MESSAGE, L"Shogun 2 fixes", MB_OK | MB_ICONWARNING | MB_TOPMOST | MB_SETFOREGROUND);
     }
     window_open = FALSE;
-    if (histories[0]) next_history();
+    if (histories[0] && !drawn_behind()) next_history();
     effects_seen = effects_ran, effects_ran = opaque_taken = FALSE;
     // FSR failing to start, or the mip bias switched: not while the device is being made again or the engine's own
     // recovery is pending.
@@ -815,6 +831,14 @@ static BYTE __attribute__((thiscall)) frame_present_hook(BYTE *object) {
 
 static BYTE *main_scene(void) {
     return *(BYTE **)(engine_object() + SCENE_OFFSET);
+}
+
+static BYTE *scene_camera(BYTE *scene) {
+    return ((SceneCameraFn)(*(void ***)scene)[SCENE_CAMERA_SLOT])(scene);
+}
+
+static float scene_time(BYTE *scene) {
+    return ((SceneTimeFn)(*(void ***)scene)[SCENE_TIME_SLOT])(scene);
 }
 
 static float halton(unsigned index, unsigned base) {
@@ -990,8 +1014,7 @@ static BYTE __cdecl shader_load_hook(BYTE *device, void *source, EngineWString *
     return 1;
 }
 
-// Each frame on main before the G-buffer's split pass: its two new targets cleared (no motion, a stamp no depth has) and
-// the shaders' new constants written. Without a previous frame, previous = current: no object motion.
+// Cleared to no motion and a stamp no depth has; without a previous frame, previous = current: no object motion.
 static void prepare_objects(BYTE *view, BYTE *scene) {
     BYTE *device = render_device();
     ID3D11DeviceContext *context = *(ID3D11DeviceContext **)(device + IMMEDIATE_CONTEXT_OFFSET);
@@ -999,13 +1022,13 @@ static void prepare_objects(BYTE *view, BYTE *scene) {
     ID3D11DeviceContext_ClearRenderTargetView(context, screen_target(extra_targets[0]), zero);
     ID3D11DeviceContext_ClearRenderTargetView(context, screen_target(extra_targets[1]), no_depth);
     ID3D11DeviceContext_ClearRenderTargetView(context, screen_target(extra_targets[2]), zero);
-    BYTE *camera = scene + SCENE_CAMERA_OFFSET;
+    BYTE *camera = scene_camera(scene);
     float view_projection[16];
     ((MatrixFn)(*(void ***)camera)[CAMERA_VIEW_PROJECTION_SLOT])(camera, view_projection);
     D3D11_TEXTURE2D_DESC size;
     ID3D11Texture2D_GetDesc(screen_texture(*(BYTE **)(view + GBUFFER_COLOR_OFFSET)), &size);
     float jitter[2] = {2 * jitter_x / (float)size.Width, -2 * jitter_y / (float)size.Height};
-    float now = *(float *)(scene + SCENE_TIME_OFFSET);
+    float now = scene_time(scene);
     float *wind = *(float **)(scene + SCENE_SHADERS_OFFSET + WIND_BLOCK_OFFSET + WIND_DIRECTION_VALUE);
     if (!have_previous) saved_time = now, saved_wind[0] = wind[0], saved_wind[1] = wind[1];
     write_param(&prev_view_projection_param.head, have_previous ? previous_view_projection : view_projection, sizeof view_projection);
@@ -1051,7 +1074,7 @@ static void jitter_inverse(float *m, float a, float b) {
 static void __attribute__((thiscall)) camera_writer_hook(BYTE *frame_view, BYTE *camera, BYTE *block) {
     DWORD inverse_versions[2] = {*(DWORD *)(block + INV_PROJECTION_PARAM + PARAM_VERSION), *(DWORD *)(block + INV_VIEW_PROJECTION_PARAM + PARAM_VERSION)};
     original_camera_writer(frame_view, camera, block);
-    if (!window_open || camera != main_scene() + SCENE_CAMERA_OFFSET) return;
+    if (!window_open || camera != scene_camera(main_scene())) return;
     ID3D11Texture2D *color = screen_texture(*(BYTE **)(((SceneViewFn)(engine + LIGHTING_VIEW_RVA))(main_scene()) + LIGHT_ACCUMULATION));
     D3D11_TEXTURE2D_DESC size;
     if (!color) return;
@@ -1148,7 +1171,7 @@ static void run_fsr(BYTE *scene, BOOL reactive) {
         reset = made = TRUE;
         fsr_counts[FSR_RESET_CONTEXT]++;
     }
-    BYTE *camera = scene + SCENE_CAMERA_OFFSET;
+    BYTE *camera = scene_camera(scene);
     S2FsrFrame frame = {0};
     ((MatrixFn)(*(void ***)camera)[CAMERA_VIEW_PROJECTION_SLOT])(camera, frame.view_projection);
     DWORD counter = *(DWORD *)(engine_object() + FRAME_COUNTER_OFFSET);
@@ -1256,7 +1279,7 @@ static TrackerContext *tracker_context(void) {
 
 // The tracker's entry this frame, made at its first palette or part; drawn twice in a frame, it keeps adding to it.
 static Soldier *frame_soldier(BYTE *tracker, TrackerContext *context, BOOL batched) {
-    History *history = histories[history_index];
+    History *history = histories[0];
     if (history->full) return NULL;
     BOOL inserted = FALSE;
     Soldier *soldier = soldier_entry(history, tracker, &inserted);
@@ -1273,7 +1296,7 @@ static Soldier *frame_soldier(BYTE *tracker, TrackerContext *context, BOOL batch
     soldier->imposter = FALSE;
     soldier->palettes[0] = soldier->palettes[1] = NULL;
     soldier->bones[0] = soldier->bones[1] = NO_HISTORY;
-    Soldier *previous = soldier_entry(histories[history_index ^ 1], tracker, NULL);
+    Soldier *previous = soldier_entry(histories[1], tracker, NULL);
     soldier->previous = previous && previous->frame + 1 == history_frame ? previous : NULL;
     context->soldiers++;
     context->batched += batched;
@@ -1317,10 +1340,19 @@ static void __attribute__((thiscall)) campaign_model_hook(BYTE *model, DWORD a1,
     if (context) context->active = FALSE;
 }
 
-// The batch loop takes each soldier's world in order, then hands the batch its worlds; on main.
-static BYTE *__attribute__((thiscall)) batch_world_hook(BYTE *tracker, BYTE *out) {
+static void record_tracker(BYTE *tracker) {
     if (batch_recorded < BATCH_SOLDIERS) batch_trackers[batch_recorded] = tracker;
     batch_recorded++;
+}
+
+// For the split batch loop, which computes the group's worlds without the call below.
+__declspec(dllexport) void fsr_record_batch(BYTE *const *trackers, DWORD count) {
+    for (DWORD i = 0; i < count; i++) record_tracker(trackers[i]);
+}
+
+// The batch loop takes each soldier's world in order, then hands the batch its worlds; on main.
+static BYTE *__attribute__((thiscall)) batch_world_hook(BYTE *tracker, BYTE *out) {
+    record_tracker(tracker);
     return ((WorldMatrixFn)(engine + WORLD_MATRIX_RVA))(tracker, out);
 }
 
@@ -1350,7 +1382,7 @@ static DWORD __attribute__((thiscall)) pose_append_hook(BYTE *list, BYTE **palet
         if (soldier->palettes[1]) return key;
         soldier->palettes[soldier->palettes[0] != NULL] = palette;
     }
-    History *history = histories[history_index];
+    History *history = histories[0];
     for (DWORD i = hash_slot(palette), n = 0; n < PALETTE_SLOTS; i = (i + 1) & (PALETTE_SLOTS - 1), n++) {
         BYTE *found = history->palette_keys[i];
         if (!found) found = InterlockedCompareExchangePointer((PVOID volatile *)&history->palette_keys[i], palette, NULL);
@@ -1371,21 +1403,23 @@ static void note_part(BYTE *item, DWORD world_offset, DWORD previous_offset) {
     Soldier *soldier = context->active ? drawn_soldier(context) : worlds ? batched_soldier(item, worlds, context) : NULL;
     if (!soldier || soldier->parts >= SOLDIER_PARTS) return;
     if (soldier->first == NO_HISTORY) {
-        LONG first = InterlockedExchangeAdd(&histories[history_index]->worlds_used, SOLDIER_PARTS);
-        if (first + SOLDIER_PARTS > WORLD_SLOTS) {
-            table_full(2, "soldiers' parts");
+        // Read first: every part of a soldier past the limit comes here, and an add each would slow all the threads.
+        LONG first = histories[0]->worlds_used, most = soldier_limit * SOLDIER_PARTS;
+        if (first < most) first = InterlockedExchangeAdd(&histories[0]->worlds_used, SOLDIER_PARTS);
+        if (first >= most) {
+            table_full(2, "soldiers' (fsr_soldier_limit)");
             return;
         }
         soldier->first = first;
     }
-    PartWorld *part = &histories[history_index]->worlds[soldier->first + soldier->parts];
+    PartWorld *part = &histories[0]->worlds[soldier->first + soldier->parts];
     DWORD index = soldier->parts++;
     memcpy(part->world, item + world_offset, WORLD_BYTES);
     part->mesh = *(BYTE **)(item + ITEM_MESH);
     context->parts++;
     Soldier *previous = soldier->previous;
     if (!previous || index >= previous->parts) return;
-    PartWorld *old = &histories[history_index ^ 1]->worlds[previous->first + index];
+    PartWorld *old = &histories[1]->worlds[previous->first + index];
     if (old->mesh != part->mesh) return;
     memcpy(item + previous_offset, old->world, WORLD_BYTES);
     context->parts_previous++;
@@ -1400,7 +1434,7 @@ static DWORD __attribute__((thiscall)) imposter_add_hook(BYTE *manager, DWORD sl
     DWORD result = original_imposter_add(manager, slot, a2, position, a4, a5, a6, a7);
     Soldier *soldier = context && context->active && *cursor == entry + 1 ? drawn_soldier(context) : NULL;
     if (!soldier) return result;
-    ImposterMove *move = &imposter_moves[entry];
+    ImposterMove *move = &imposter_moves[history_frame & 1][entry];
     Soldier *previous = soldier->previous;
     for (int i = 0; i < 3; i++) move->moved[i] = previous && previous->imposter ? previous->imposter_position[i] - position[i] : 0;
     move->frame = history_frame;
@@ -1415,8 +1449,9 @@ static DWORD __attribute__((thiscall)) imposter_add_hook(BYTE *manager, DWORD sl
 static void __attribute__((thiscall)) imposter_writer_hook(BYTE *manager, BYTE *entry, DWORD a2, DWORD a3, DWORD a4, DWORD a5) {
     original_imposter_writer(manager, entry, a2, a3, a4, a5);
     if (!fsr_track) return;
-    DWORD index = (DWORD)(entry - manager - IMPOSTER_ENTRIES) / IMPOSTER_ENTRY_SIZE;
-    const ImposterMove *move = imposter_moves[index].frame == history_frame ? &imposter_moves[index] : NULL;
+    DWORD index = (DWORD)(entry - manager - IMPOSTER_ENTRIES) / IMPOSTER_ENTRY_SIZE, frame = history_frame - drawn_behind();
+    const ImposterMove *move = &imposter_moves[frame & 1][index];
+    if (move->frame != frame) move = NULL;
     BYTE *vertex = *(BYTE **)(entry + IMPOSTER_ENTRY_VERTICES);
     for (int v = 0; v < 4; v++, vertex += IMPOSTER_VERTEX_SIZE) {
         *(float *)(vertex + IMPOSTER_MOVED_X) = move ? move->moved[0] : 0;
@@ -1458,7 +1493,8 @@ static void __attribute__((thiscall)) rigid_gather(BYTE *gatherer, InstanceSpan 
 
 static const BYTE *previous_bones(BYTE *palette, const BYTE *current, DWORD bones) {
     if (!fsr_on || !fsr_units) return current;
-    History *history = histories[history_index];
+    int drawn = drawn_behind();
+    History *history = histories[drawn];
     Soldier *soldier = NULL;
     for (DWORD i = hash_slot(palette), n = 0; n < PALETTE_SLOTS && history->palette_keys[i]; i = (i + 1) & (PALETTE_SLOTS - 1), n++)
         if (history->palette_keys[i] == palette) {
@@ -1481,7 +1517,7 @@ static const BYTE *previous_bones(BYTE *palette, const BYTE *current, DWORD bone
     Soldier *previous = soldier->previous;
     if (!previous || previous->bones[k] == NO_HISTORY || previous->bone_counts[k] != bones) return current;
     fsr_counts[FSR_UNIT_ROWS_PREVIOUS]++;
-    return (const BYTE *)(histories[history_index ^ 1]->bones + previous->bones[k]);
+    return (const BYTE *)(histories[drawn + 1]->bones + previous->bones[k]);
 }
 
 // The engine's fill (WRITE_DISCARD, this frame's bones from texel 0) with the previous frame's from texel 256.
@@ -1511,7 +1547,11 @@ static void __attribute__((thiscall)) fill_texture_hook(BYTE *node, BYTE *textur
     ((UnmapFn)(*(void ***)wrapper)[TEXTURE_UNMAP_SLOT])(wrapper, renderer, 0);
 }
 
-// At a frame's end, on main: the frame just drawn becomes the previous one.
+static size_t history_bytes(void) {
+    return sizeof(History) + (size_t)soldier_limit * SOLDIER_PARTS * sizeof(PartWorld);
+}
+
+// On main with nothing being drawn: the oldest history in use becomes the next frame's.
 static void next_history(void) {
     LONG count = context_count < MAX_CONTEXTS ? context_count : MAX_CONTEXTS;
     for (LONG i = 0; i < count; i++) {
@@ -1524,8 +1564,10 @@ static void next_history(void) {
     }
     batch_recorded = 0;
     history_frame++;
-    LONG next = history_index ^ 1;
-    History *history = histories[next];
+    int oldest = drawn_behind() + 1;
+    History *history = histories[oldest];
+    static BOOL third_committed;
+    if (oldest == 2 && !third_committed) third_committed = VirtualAlloc(history, history_bytes(), MEM_COMMIT, PAGE_READWRITE) != NULL;
     if (history->touched) {
         memset((void *)history->soldier_keys, 0, sizeof history->soldier_keys);
         memset((void *)history->palette_keys, 0, sizeof history->palette_keys);
@@ -1539,7 +1581,8 @@ static void next_history(void) {
     history->cloth_used = 0;
     history->full = 0;
     history->worlds_used = 0, history->bones_used = 0;
-    history_index = next;
+    memmove(histories + 1, histories, oldest * sizeof *histories);
+    histories[0] = history;
 }
 
 // The previous world as three more instance elements, after the vanilla ones: at 0x48 for skinned units (the record is
@@ -1576,19 +1619,21 @@ static BYTE *__attribute__((thiscall)) cloth_shader_ctor(BYTE *shader, BYTE *own
     return result;
 }
 
-static DWORD cloth_slot(const History *history, const BYTE *vertices) {
-    DWORD i = ((uint32_t)(uintptr_t)vertices * 2654435761u) >> (32 - CLOTH_BITS);
-    for (DWORD n = 0; n < CLOTH_SLOTS && history->cloth_keys[i] && history->cloth_keys[i] != vertices; n++) i = (i + 1) & (CLOTH_SLOTS - 1);
+static DWORD cloth_slot(const History *history, const BYTE *mesh) {
+    DWORD i = ((uint32_t)(uintptr_t)mesh * 2654435761u) >> (32 - CLOTH_BITS);
+    for (DWORD n = 0; n < CLOTH_SLOTS && history->cloth_keys[i] && history->cloth_keys[i] != mesh; n++) i = (i + 1) & (CLOTH_SLOTS - 1);
     return i;
 }
 
-// A cloth's vertex positions this frame, keyed by its array, which the item keeps from frame to frame.
+// Keyed by mesh, which lasts from frame to frame: the gather may read another array than the add was handed.
 static void __attribute__((thiscall)) cloth_add(BYTE *node, DWORD index, const BYTE *vertices, DWORD count, void *pair) {
     original_cloth_add(node, index, vertices, count, pair);
-    if (!fsr_on || !fsr_units || !vertices) return;
-    History *history = histories[history_index];
+    // An index past the node's meshes has no mesh.
+    if (!fsr_on || !fsr_units || !vertices || index >= *(DWORD *)(node + CLOTH_MESH_COUNT)) return;
+    const BYTE *mesh = (*(BYTE ***)(node + CLOTH_MESHES))[index];
+    History *history = histories[0];
     AcquireSRWLockExclusive(&cloth_lock);
-    DWORD slot = cloth_slot(history, vertices), floats = count * 3;
+    DWORD slot = cloth_slot(history, mesh), floats = count * 3;
     if (!history->cloth_keys[slot] && history->cloth_used + floats > history->cloth_capacity) {
         DWORD capacity = history->cloth_capacity ? history->cloth_capacity * 2 : 0x40000;
         while (capacity < history->cloth_used + floats) capacity *= 2;
@@ -1597,12 +1642,12 @@ static void __attribute__((thiscall)) cloth_add(BYTE *node, DWORD index, const B
     if (!history->cloth_keys[slot]) {
         float *out = history->cloth_positions + history->cloth_used;
         for (DWORD v = 0; v < count; v++) memcpy(out + 3 * v, vertices + v * CLOTH_VERTEX, CLOTH_POSITION_BYTES);
-        history->cloth_keys[slot] = vertices, history->cloth_counts[slot] = count, history->cloth_offsets[slot] = history->cloth_used;
+        history->cloth_keys[slot] = mesh, history->cloth_counts[slot] = count, history->cloth_offsets[slot] = history->cloth_used;
         history->cloth_used += floats, history->cloth_touched = TRUE;
         fsr_counts[FSR_CLOTHS]++;
-        const History *last = histories[history_index ^ 1];
-        DWORD old = cloth_slot(last, vertices);
-        fsr_counts[FSR_CLOTHS_PREVIOUS] += last->cloth_keys[old] == vertices && last->cloth_counts[old] == count;
+        const History *last = histories[1];
+        DWORD old = cloth_slot(last, mesh);
+        fsr_counts[FSR_CLOTHS_PREVIOUS] += last->cloth_keys[old] == mesh && last->cloth_counts[old] == count;
     }
     ReleaseSRWLockExclusive(&cloth_lock);
 }
@@ -1611,9 +1656,9 @@ static void __attribute__((thiscall)) cloth_add(BYTE *node, DWORD index, const B
 static void __attribute__((thiscall)) cloth_gather(BYTE *mesh, InstanceSpan *mapped) {
     DWORD count = ((VertexCountFn)(*(void ***)mesh)[CLOTH_VERTEX_COUNT_SLOT])(mesh);
     const BYTE *vertices = *(const BYTE **)(mesh + CLOTH_MESH_VERTICES);
-    const History *last = histories[history_index ^ 1];
-    DWORD slot = cloth_slot(last, vertices);
-    const float *previous = last->cloth_keys[slot] == vertices && last->cloth_counts[slot] == count ? last->cloth_positions + last->cloth_offsets[slot] : NULL;
+    const History *last = histories[drawn_behind() + 1];
+    DWORD slot = cloth_slot(last, mesh);
+    const float *previous = last->cloth_keys[slot] == mesh && last->cloth_counts[slot] == count ? last->cloth_positions + last->cloth_offsets[slot] : NULL;
     BYTE *out = mapped->data;
     for (DWORD v = 0; v < count; v++, out += CLOTH_VERTEX_WIDE) {
         memcpy(out, vertices + v * CLOTH_VERTEX, CLOTH_VERTEX);
@@ -1670,7 +1715,7 @@ static void __attribute__((thiscall)) projectile_draw(BYTE *view, DWORD model) {
 static DWORD __attribute__((thiscall)) scene_rigid_append(BYTE *list, BYTE *record, DWORD parallel) {
     DWORD index = original_scene_rigid_append(list, record, parallel);
     TrackerContext *context = TlsGetValue(tracker_slot);
-    History *history = histories[history_index];
+    History *history = histories[0];
     if (!context || !context->projectile_view || parallel) return index;
     if (history->projectile_count == PROJECTILE_SLOTS / 2) {
         table_full(4, "projectiles'");
@@ -1678,9 +1723,10 @@ static DWORD __attribute__((thiscall)) scene_rigid_append(BYTE *list, BYTE *reco
     }
     Projectile *p = &history->projectiles[history->projectile_count];
     p->view = context->projectile_view, p->occurrence = context->projectile_parts++, p->list = list, p->index = index;
-    memcpy(p->world, ((InstanceDataFn)(*(void ***)list)[0])(list, index), WORLD_BYTES);
+    // The item's own copy: reading it back through the list would also merge the list's pending appends here.
+    memcpy(p->world, record + RIGID_ITEM_INSTANCE, WORLD_BYTES);
     // A display object freed and made again at the same address is most often another model.
-    const Projectile *old = projectile_by_view(histories[history_index ^ 1], p->view, p->occurrence);
+    const Projectile *old = projectile_by_view(histories[1], p->view, p->occurrence);
     if (old && old->list != list) old = NULL;
     memcpy(p->previous, old ? old->world : p->world, WORLD_BYTES);
     WORD entry = (WORD)++history->projectile_count;
@@ -1702,7 +1748,7 @@ static void __attribute__((thiscall)) scene_rigid_gather(BYTE *gatherer, Instanc
         ((GatherFn)(*(void ***)&original_rigid_gatherer_vtable)[1])(gatherer, span, ids);
         return;
     }
-    const History *history = histories[history_index];
+    const History *history = histories[drawn_behind()];
     BYTE *out = span->data;
     for (DWORD i = 0; i < count; i++, out += size) {
         BYTE *data = ((InstanceDataFn)(*(void ***)list)[0])(list, ids[i]);
@@ -1728,7 +1774,7 @@ static const Banner *banner_find(const History *history, const BYTE *layers, con
 
 // This frame's entry for a banner, with last frame's world as its previous (or this frame's without one).
 static DWORD banner_entry(BYTE *layers, BYTE *mesh, const float *world) {
-    History *history = histories[history_index];
+    History *history = histories[0];
     AcquireSRWLockExclusive(&banner_lock);
     DWORD occurrence = 0, i = banner_hash(layers, mesh), n = 0;
     for (; n < BANNER_SLOTS && history->banner_keys[i]; i = (i + 1) & (BANNER_SLOTS - 1), n++)
@@ -1742,7 +1788,7 @@ static DWORD banner_entry(BYTE *layers, BYTE *mesh, const float *world) {
     history->banner_keys[i] = layers, history->banners_touched = TRUE;
     banner->mesh = mesh, banner->occurrence = occurrence;
     memcpy(banner->world, world, WORLD_BYTES);
-    const Banner *old = banner_find(histories[history_index ^ 1], layers, mesh, occurrence);
+    const Banner *old = banner_find(histories[1], layers, mesh, occurrence);
     memcpy(banner->previous, old ? old->world : world, WORLD_BYTES);
     fsr_counts[FSR_BANNERS]++;
     fsr_counts[FSR_BANNERS_PREVIOUS] += old != NULL;
@@ -1770,7 +1816,7 @@ static DWORD __attribute__((thiscall)) banner_append(BYTE *list, BYTE *record, D
 static void __attribute__((thiscall)) banner_gather(BYTE *gatherer, InstanceSpan *span, DWORD *ids) {
     BYTE *list = *(BYTE **)(gatherer + GATHERER_LIST);
     DWORD size = *(DWORD *)(gatherer + GATHERER_RECORD_SIZE), count = span->bytes / span->stride;
-    const History *history = histories[history_index];
+    const History *history = histories[drawn_behind()];
     BYTE *out = span->data;
     for (DWORD i = 0; i < count; i++, out += size) {
         BYTE *record = ((ListElementFn)(*(void ***)list)[1])(list, ids[i]);
@@ -1916,8 +1962,10 @@ static const char *install_objects(void) {
 }
 
 static const char *install_units(void) {
-    for (int i = 0; i < 2; i++)
-        if (!(histories[i] = VirtualAlloc(NULL, sizeof(History), MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE))) return "no memory for the units' history";
+    // The third is only reserved until frames overlap.
+    for (int i = 0; i < 3; i++)
+        if (!(histories[i] = VirtualAlloc(NULL, history_bytes(), i < 2 ? MEM_COMMIT | MEM_RESERVE : MEM_RESERVE, PAGE_READWRITE)))
+            return "no memory for the units' history";
     if ((tracker_slot = TlsAlloc()) == TLS_OUT_OF_INDEXES) return "no thread-local slot for the units' history";
     const char *error = api->patch(engine + BONE_WIDTH_PUSH_RVA, bone_width_push, bone_width_wide, sizeof bone_width_wide);
     if (!error) error = api->patch(engine + WEIGHTED_RECORD_SIZE_RVA, record_size, record_size_wide, sizeof record_size_wide);
@@ -1976,6 +2024,7 @@ static const char *install_units(void) {
     if (!error) error = patch_slot(RIGID_BASE_GATHERER_VTABLE_IMMEDIATE_RVA, rigid_gatherer_vtable, &original_rigid_base_gatherer_vtable);
     if (!error) error = patch_slot(RIGID_APPEND_SLOT_RVA, (void *)scene_rigid_append, (void **)&original_scene_rigid_append);
     if (!error) error = patch_call(PROJECTILE_DRAW_CALL_RVA, projectile_draw_call, (void *)projectile_draw);
+    if (!error) api->on_frame_handoff(next_history);
     layout_ok = !error;
     return error;
 }
@@ -2024,14 +2073,14 @@ __declspec(dllexport) const char *s2_module_main(const S2Api *host) {
     api = host;
     engine = host->engine;
     read_settings();
-    if (!enabled) return "off ([fsr] enabled=0 in s2prof.ini)";
+    if (!enabled) return "off ([fsr] enable_fsr=0 in s2prof.ini)";
     // Every part's engine code is checked before any is installed.
     const char *mismatch = S2_CHECK_ENGINE(host, fsr_checks);
     if (mismatch) return mismatch;
     if (render_device()) return "the graphics device already exists; FSR needs it made at feature level 11_1, so this takes effect from the next start";
     const char *missing = load_library();
     if (missing) return missing;
-    api->log_line("fsr: sharpness %.2f", sharpness);
+    api->log_line("fsr: sharpness %.2f, up to %lu soldiers followed", sharpness, soldier_limit);
     // A part that fails to install leaves the parts before it in place but idle: FSR is offered only with every part,
     // our shaders only with the whole layout.
     const char *error = install_device();

@@ -36,7 +36,7 @@ typedef uintptr_t(__attribute__((thiscall)) *UnrestFn)(BYTE *settlement);
 
 static BYTE *engine;
 static volatile LONG fixes_on = 1, *honour_flag, *verify_flag;
-static volatile DWORD main_thread;
+static volatile DWORD main_thread, render_thread;
 static int failures, checks;
 static long lists_built, faction_faults, factor_stores;
 static S2Api api;
@@ -297,7 +297,7 @@ int main(void) {
     memcpy(leader + LEADER_FACTION, &faction_handle, sizeof faction_handle);
 
     api = (S2Api){.engine = engine, .fix_enabled = &fixes_on, .log_line = log_line, .hook = hook, .register_switch = register_switch,
-                  .main_thread = &main_thread, .check_engine = check_engine};
+                  .main_thread = &main_thread, .check_engine = check_engine, .render_thread = &render_thread};
     HMODULE module = LoadLibraryW(L"modules\\camphonour.dll");
     S2ModuleMain module_main = module ? (S2ModuleMain)(void *)GetProcAddress(module, "s2_module_main") : NULL;
     volatile LONG64 *stats = module ? (volatile LONG64 *)(void *)GetProcAddress(module, "honour_stats") : NULL;

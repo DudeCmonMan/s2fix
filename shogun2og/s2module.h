@@ -42,9 +42,31 @@ typedef struct {
     void (*on_graphics_reset)(void (*before)(void), void (*after)(void));
     // TRUE while the debug report or a snapshot runs: a fix that shapes frame times, as the frame cap does, stands aside.
     BOOL (*report_running)(void);
+    // The thread drawing the frame while a module draws it off main, else 0; read it through s2_render_thread.
+    volatile DWORD *render_thread;
+    // TRUE while a requested reset waits for a frame main draws: a module that draws frames off main leaves it that one.
+    BOOL (*graphics_reset_pending)(void);
+    // A TLS slot set on helper threads that only draw: once frames are drawn off main, what main is doing no longer tells.
+    DWORD drawing_slot;
+    // TRUE while one frame is drawn as main updates the next, so state kept between frames needs one more copy.
+    volatile LONG *frames_overlap;
+    // callback runs on main as a frame passes from its update to its drawing, with nothing being drawn.
+    void (*on_frame_handoff)(void (*callback)(void));
+    // For the module that overlaps the frames: runs those callbacks.
+    void (*frame_handoff)(void);
 } S2Api;
 
 typedef const char *(*S2ModuleMain)(const S2Api *api);
+
+static inline DWORD s2_render_thread(const S2Api *api) {
+    DWORD render_thread = *api->render_thread;
+    return render_thread ? render_thread : *api->main_thread;
+}
+
+// For a helper thread that only draws, as it starts.
+static inline void s2_thread_draws(const S2Api *api) {
+    TlsSetValue(api->drawing_slot, (void *)1);
+}
 
 // Leaves a mismatched build untouched; a jump passes, as the hook call itself then checks or refuses it.
 static inline BOOL s2_prologue_ready(const BYTE *target, const BYTE *prologue, size_t size) {

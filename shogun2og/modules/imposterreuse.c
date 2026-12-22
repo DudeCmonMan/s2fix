@@ -50,7 +50,7 @@ static AllocatorFn original_allocator;
 static Upload uploads[1 << SLOT_BITS];
 static Holder holders[MAX_HOLDERS];
 static int holder_count;
-// Main only (workers' ring clones refill per command list); an allocation elsewhere retires every recorded upload.
+// Drawing thread only: workers' ring clones refill per command list. An allocation elsewhere retires every upload.
 static volatile LONG foreign_allocations, first_caller_logged;
 
 static void *method(void *object, int offset) {
@@ -69,9 +69,9 @@ static Holder *holder_of(BYTE *holder) {
 
 static void *__attribute__((thiscall)) allocator_hook(BYTE *holder, void *result, void *renderer, uint32_t bytes, uint32_t size, uint32_t *start,
                                                       uint32_t stride, uint32_t map) {
-    DWORD main_thread = *api->main_thread;
-    if (GetCurrentThreadId() != main_thread) {
-        if (main_thread) InterlockedIncrement(&foreign_allocations);
+    DWORD render_thread = s2_render_thread(api);
+    if (GetCurrentThreadId() != render_thread) {
+        if (render_thread) InterlockedIncrement(&foreign_allocations);
         return original_allocator(holder, result, renderer, bytes, size, start, stride, map);
     }
     uint32_t position = *(uint32_t *)(holder + 0x1c), stamp = *(uint32_t *)(holder + 0x5c), capacity = *(uint32_t *)(holder + 0x14);
@@ -132,10 +132,11 @@ static BYTE reuse_or_upload(void *self, void *renderer, BYTE *generator, BYTE *s
 }
 
 static BYTE __attribute__((thiscall)) geometry_hook(void *self, void *renderer, BYTE *generator, BYTE *streams, uint32_t fill) {
-    DWORD self_thread = GetCurrentThreadId(), main_thread = *api->main_thread;
-    if (main_thread && !InterlockedExchange(&first_caller_logged, 1))
-        api->log_line("imposterreuse: the first imposter draw ran on %s", self_thread == main_thread ? "the main thread" : "another thread (an overhaul worker?)");
-    if (self_thread != main_thread || !*api->fix_enabled || !reuse_enabled) return original_geometry(self, renderer, generator, streams, fill);
+    DWORD self_thread = GetCurrentThreadId(), render_thread = s2_render_thread(api);
+    if (render_thread && !InterlockedExchange(&first_caller_logged, 1))
+        api->log_line("imposterreuse: the first imposter draw ran on %s",
+                      self_thread == render_thread ? "the thread drawing the frame" : "another thread (an overhaul worker?)");
+    if (self_thread != render_thread || !*api->fix_enabled || !reuse_enabled) return original_geometry(self, renderer, generator, streams, fill);
     return reuse_or_upload(self, renderer, generator, streams, fill);
 }
 
@@ -145,8 +146,8 @@ static void report(BOOL start) {
         foreign_allocations = 0;
         return;
     }
-    api->log_line("  imposterreuse: %lld imposter uploads while on, %lld reused (%.1f MB), %ld allocations off the main thread%s", stats.uploads, stats.reused,
-                  stats.reused_bytes / 1048576.0, foreign_allocations, verify ? "" : "; verify off");
+    api->log_line("  imposterreuse: %lld imposter uploads while on, %lld reused (%.1f MB), %ld allocations off the thread drawing the frame%s",
+                  stats.uploads, stats.reused, stats.reused_bytes / 1048576.0, foreign_allocations, verify ? "" : "; verify off");
     if (verify) api->log_line("  imposterreuse: %lld reused uploads whose source changed", stats.verify_mismatches);
 }
 

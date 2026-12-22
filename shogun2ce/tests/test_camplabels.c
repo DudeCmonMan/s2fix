@@ -187,7 +187,7 @@ static void put_sites(void) {
 
 // hz NULL: no ini at all. The calls are put back first, so each value installs afresh.
 static const char *install(const wchar_t *hz) {
-    if (hz) WritePrivateProfileStringW(L"camplabels", L"hz", hz, INI);
+    if (hz) WritePrivateProfileStringW(L"settlements", L"settlement_rebellion_checks_per_second", hz, INI);
     else DeleteFileW(INI);
     put_sites();
     labels_flag = verify_flag = NULL;

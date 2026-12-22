@@ -17,6 +17,7 @@
 #include "s2module.h"
 #include "hook.h"
 #include "report.h"
+#include "fixgroups.h"
 #include "graphicsreset.h"
 #include "checks/s2prof.h"
 
@@ -43,9 +44,10 @@
 #define THREAD_BASIC_INFORMATION_CLASS 0
 #define THREAD_WIN32_START_ADDRESS_CLASS 9
 #define STATUS_INFO_LENGTH_MISMATCH ((NTSTATUS)0xC0000004L)
-#define MAX_SWITCHES 96
+#define MAX_SWITCHES 128
 #define MAX_FIXES 128
 #define MAX_FIX_NAME 32
+#define MAX_HANDOFF_CALLBACKS 16
 #define ENGINE_PREFERRED_BASE 0x10000000u
 #define MAX_CRASH_REPORTS 8
 #define CPP_EXCEPTION_CODE 0xe06d7363u
@@ -222,6 +224,11 @@ static BOOL loading_fixes;
 static PresentFn original_present;
 static const char *present_error = "not installed yet";
 static volatile DWORD main_thread_id;
+static volatile DWORD render_thread;
+static volatile LONG frames_overlap;
+static void (*handoff_callbacks[MAX_HANDOFF_CALLBACKS])(void);
+static volatile LONG handoff_callback_count;
+static SRWLOCK handoff_lock = SRWLOCK_INIT;
 static const char *renderer_name = "no render device yet";
 
 static void output_path(wchar_t *path, const char *name) {
@@ -383,8 +390,8 @@ static BOOL collect_threads(void) {
         NtQueryInformationThread(handle, (THREADINFOCLASS)THREAD_WIN32_START_ADDRESS_CLASS, &thread->start_address, sizeof thread->start_address, NULL);
         thread->is_main = thread->start_address == entry_point;
         read_thread_name(thread);
-        // A parallel renderer's workers do main-thread work, so they're sampled at main's rate.
-        thread->full_rate = thread->is_main || !strncmp(thread->name, "overhaul", 8);
+        // The drawing threads do main-thread work, so they're sampled at main's rate.
+        thread->full_rate = thread->is_main || !strncmp(thread->name, "overhaul", 8) || !strcmp(thread->name, "pipeline");
         thread_count++;
     }
     CloseHandle(snapshot);
@@ -1058,7 +1065,7 @@ static BOOL launch_on_other_build(void) {
     wchar_t text[768];
     swprintf(text, sizeof text / sizeof *text,
              L"%ls\n\nempire.retail.dll was modified or updated and does not match the expected build.\n\nFixes whose engine code still matches are "
-             L"applied; the log in perf-logs lists the others. To launch without this message, set ignore_build_check=1 in s2prof.ini.",
+             L"applied; the log in perf-logs lists the others. To launch without this message, set skip_game_version_warning=1 in s2prof.ini.",
              BUILD_WARNING);
     // The box takes no text, and Text Services on this thread could wait on the game's thread, blocked until we finish.
     ImmDisableIME(0);
@@ -1127,16 +1134,44 @@ __declspec(dllexport) void s2prof_renderer_starting(void) {
     SetEvent(renderer_event);
 }
 
+static BOOL in_group(int index, const char *group) {
+    return fix_records[index].counted && !strcmp(fix_group(fix_records[index].name), group);
+}
+
+static void append(char *out, size_t size, const char *text) {
+    strncat(out, text, size - strlen(out) - 1);
+}
+
+// A group counts as one fix: refused when any part is, off when every part is.
 static void log_fix_summary(ULONGLONG milliseconds) {
     int counts[3] = {0};
-    char refused[512] = "";
+    char refused[900] = "";
     for (int i = 0; i < fix_count; i++) {
         if (!fix_records[i].counted) continue;
-        counts[fix_records[i].state]++;
-        if (fix_records[i].state == FIX_REFUSED && strlen(refused) + strlen(fix_records[i].name) + 3 < sizeof refused) {
-            strcat(refused, counts[FIX_REFUSED] > 1 ? ", " : ": ");
-            strcat(refused, fix_records[i].name);
+        const char *group = fix_group(fix_records[i].name);
+        BOOL counted_before = FALSE;
+        for (int j = 0; j < i; j++) counted_before |= in_group(j, group);
+        if (counted_before) continue;
+        FixState state = FIX_OFF;
+        char parts[256] = "";
+        for (int j = i; j < fix_count; j++) {
+            if (!in_group(j, group)) continue;
+            if (fix_records[j].state == FIX_REFUSED) {
+                state = FIX_REFUSED;
+                append(parts, sizeof parts, parts[0] ? ", " : "");
+                append(parts, sizeof parts, fix_records[j].name);
+            } else if (fix_records[j].state == FIX_INSTALLED && state == FIX_OFF) {
+                state = FIX_INSTALLED;
+            }
         }
+        counts[state]++;
+        if (state != FIX_REFUSED) continue;
+        append(refused, sizeof refused, refused[0] ? ", " : ": ");
+        append(refused, sizeof refused, group);
+        if (!strcmp(parts, group)) continue;
+        append(refused, sizeof refused, " (");
+        append(refused, sizeof refused, parts);
+        append(refused, sizeof refused, ")");
     }
     log_line("fixes: %d installed, %d off in s2prof.ini, %d refused%s (%llu ms)", counts[FIX_INSTALLED], counts[FIX_OFF], counts[FIX_REFUSED], refused,
              milliseconds);
@@ -1154,6 +1189,26 @@ __declspec(dllexport) const char *s2prof_fix(int group, int *state, BOOL *counte
     return fix_records[group - 1].name;
 }
 
+// For the offline install check, which has no frames: it names its own thread as the one drawing.
+__declspec(dllexport) volatile DWORD *s2prof_render_thread(void) {
+    return &render_thread;
+}
+
+static void on_frame_handoff(void (*callback)(void)) {
+    AcquireSRWLockExclusive(&handoff_lock);
+    LONG count = handoff_callback_count;
+    if (count < MAX_HANDOFF_CALLBACKS) {
+        handoff_callbacks[count] = callback;
+        InterlockedExchange(&handoff_callback_count, count + 1);
+    }
+    ReleaseSRWLockExclusive(&handoff_lock);
+    if (count == MAX_HANDOFF_CALLBACKS) log_line("frame handoff: more than %d callbacks; one is not called", MAX_HANDOFF_CALLBACKS);
+}
+
+static void frame_handoff(void) {
+    for (LONG i = 0; i < handoff_callback_count; i++) handoff_callbacks[i]();
+}
+
 static S2Api module_api = {.fix_enabled = &fixes_enabled,
                            .log_line = log_line,
                            .hook = hook_function,
@@ -1166,7 +1221,12 @@ static S2Api module_api = {.fix_enabled = &fixes_enabled,
                            .check_engine = check_engine,
                            .request_graphics_reset = graphics_reset_request,
                            .on_graphics_reset = graphics_reset_listen,
-                           .report_running = report_running};
+                           .report_running = report_running,
+                           .render_thread = &render_thread,
+                           .graphics_reset_pending = graphics_reset_pending,
+                           .frames_overlap = &frames_overlap,
+                           .on_frame_handoff = on_frame_handoff,
+                           .frame_handoff = frame_handoff};
 
 static void load_module(const char *utf8_path) {
     wchar_t path[MAX_PATH];
@@ -1200,6 +1260,10 @@ static BOOL retired_module(const wchar_t *file) {
     return FALSE;
 }
 
+static int compare_names(const void *a, const void *b) {
+    return _wcsicmp(a, b);
+}
+
 static void load_modules(const wchar_t *dir) {
     wchar_t pattern[MAX_PATH];
     swprintf(pattern, MAX_PATH, L"%ls\\*.dll", dir);
@@ -1209,23 +1273,34 @@ static void load_modules(const wchar_t *dir) {
         log_line("no modules loaded from %ls (error %lu)", dir, GetLastError());
         return;
     }
+    static wchar_t names[MAX_FIXES][MAX_PATH];
+    int count = 0;
     do {
-        wchar_t path[MAX_PATH];
-        char utf8_path[MAX_PATH * 3];
-        if (retired_module(found.cFileName)) {
-            log_line("%ls: from an older s2fix, now part of another fix; not loaded (it can be deleted)", found.cFileName);
-            continue;
+        if (count == MAX_FIXES) {
+            log_line("more than %d files in %ls; the rest are not loaded", MAX_FIXES, dir);
+            break;
         }
-        swprintf(path, MAX_PATH, L"%ls\\%ls", dir, found.cFileName);
-        WideCharToMultiByte(CP_UTF8, 0, path, -1, utf8_path, sizeof utf8_path, NULL, NULL);
-        load_module(utf8_path);
+        wcscpy(names[count++], found.cFileName);
     } while (FindNextFileW(search, &found));
     FindClose(search);
+    // Hooks on one function stack in load order, and Windows lists files in name order only on some file systems.
+    qsort(names, (size_t)count, sizeof *names, compare_names);
+    for (int i = 0; i < count; i++) {
+        wchar_t path[MAX_PATH];
+        char utf8_path[MAX_PATH * 3];
+        if (retired_module(names[i])) {
+            log_line("%ls: from an older s2fix, now part of another fix; not loaded (it can be deleted)", names[i]);
+            continue;
+        }
+        swprintf(path, MAX_PATH, L"%ls\\%ls", dir, names[i]);
+        WideCharToMultiByte(CP_UTF8, 0, path, -1, utf8_path, sizeof utf8_path, NULL, NULL);
+        load_module(utf8_path);
+    }
 }
 
 // Closing a console ends the game, so it has no close button and ignores Ctrl+C.
 static DWORD open_console(void) {
-    if (!GetPrivateProfileIntW(L"s2prof", L"console", 0, config_path)) return ERROR_SUCCESS;
+    if (!GetPrivateProfileIntW(L"s2prof", L"show_log_window", 0, config_path)) return ERROR_SUCCESS;
     // ACCESS_DENIED means the process already has a console, such as when started from one; that one is used.
     if (!AllocConsole() && GetLastError() != ERROR_ACCESS_DENIED) return GetLastError();
     SetConsoleTitleW(L"s2prof");
@@ -1252,7 +1327,7 @@ static void engine_loaded(BYTE *base) {
     if (!error)
         error = hook_function(engine + CREATE_DEVICE_RVA, create_device_prologue, sizeof create_device_prologue, (const void *)create_device_hook,
                               (void **)&original_create_device);
-    if (!error && GetPrivateProfileIntW(L"device", L"multithreaded_device", 0, config_path))
+    if (!error && GetPrivateProfileIntW(L"device", L"multithreaded_rendering", 1, config_path))
         device_flags_error = patch_checked(engine + DEVICE_FLAGS_RVA, single_threaded_flags, multithreaded_flags, sizeof multithreaded_flags);
     if (error) snprintf(device_hooks_error, sizeof device_hooks_error, "%s", error);
     SetEvent(engine_event);
@@ -1282,8 +1357,8 @@ static BYTE *wait_for_renderer(void) {
 
 static void install_fixes(void) {
     if (engine_build == ENGINE_MODIFIED || engine_build == ENGINE_OTHER) {
-        if (GetPrivateProfileIntW(L"s2prof", L"ignore_build_check", 0, config_path)) {
-            log_line("build check off (ignore_build_check=1): installing every fix whose engine code still matches");
+        if (GetPrivateProfileIntW(L"s2prof", L"skip_game_version_warning", 0, config_path)) {
+            log_line("build check off (skip_game_version_warning=1): installing every fix whose engine code still matches");
         } else if (launch_on_other_build()) {
             log_line("build warning: Launch Game; installing every fix whose engine code still matches");
         } else {
@@ -1320,11 +1395,12 @@ static DWORD WINAPI controller(LPVOID unused) {
     else if (device_flags_error)
         log_line("device creation: held for the fixes; multithreaded device off: %s", device_flags_error);
     else
-        log_line("device creation: held for the fixes; multithreaded device %s", engine[DEVICE_FLAGS_RVA + 1] ? "off (multithreaded_device=0)" : "on");
+        log_line("device creation: held for the fixes; multithreaded device %s", engine[DEVICE_FLAGS_RVA + 1] ? "off (multithreaded_rendering=0)" : "on");
     install_present_hook();
+    module_api.drawing_slot = TlsAlloc();
     // Before the fixes load, so they can listen for rebuilds.
     const char *reset_error = S2_CHECK_ENGINE(&module_api, reset_checks);
-    reset_error = graphics_reset_init(&(GraphicsResetHost){engine, log_line, hook_function}, reset_error);
+    reset_error = graphics_reset_init(&(GraphicsResetHost){engine, log_line, hook_function, &render_thread}, reset_error);
     if (reset_error) log_line("graphics reset unavailable: %s", reset_error);
     BYTE *device = NULL;
     if (device_readable)

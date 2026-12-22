@@ -13,8 +13,9 @@ This is an unofficial project, not affiliated with or endorsed by SEGA or Creati
    | Shogun 2 — Complete Edition (64-bit) | `s2fix_shogun2_complete-edition_<version>.zip` | `shogun2_complete_edition.exe` |
    | Shogun 2, the original game (32-bit) | `s2fix_shogun2_original_<version>.zip` | `Shogun2.exe` |
 
-2. Unzip it into the game folder, next to the file in the last column.
-3. Start the game as usual.
+2. If you have an older s2fix, delete it first (see "Updating to v1.0.0").
+3. Unzip the package into the game folder, next to the file in the last column.
+4. Start the game as usual.
 
 Every fix is on by default and there is nothing to set up. You need Windows 10 or 11, 64-bit. The original game must run in DirectX 11 mode: in DirectX 9 the fixes don't load and the game runs unchanged.
 
@@ -22,15 +23,22 @@ If your game's engine isn't the build s2fix was made for, or another mod has rep
 
 To uninstall, delete `d3d11.dll`, `s2prof.dll`, `s2prof.ini`, `s2fix-README.md`, `s2fix-LICENSE.txt`, the `fixes\` folder and the `perf-logs\` folder.
 
+### Updating to v1.0.0
+
+Most settings have new names in v1.0.0, and the old names no longer work. So delete the old s2fix before you unzip the new one. In the game folder, delete:
+
+- `d3d11.dll`, `s2prof.dll`, `s2prof.ini`, `s2fix-README.md` and `s2fix-LICENSE.txt`
+- the whole `fixes\` folder
+
+The `perf-logs\` folder can stay. If you had changed any settings, set them again in the new `s2prof.ini`; don't copy the old file back.
+
 ### Linux with Proton
 
 It should work out of the box.
 
-Proton/Wine loads `s2prof.dll` automatically. It should also ordinarily load the mod's `d3d11.dll` over
-Proton/Wine's own builtin version.
+Proton/Wine loads `s2prof.dll` automatically. It should also ordinarily load the mod's `d3d11.dll` over Proton/Wine's own builtin version.
 
-However, in order to ensure that it does load the correct files, you may want to add `d3d11` to the
-`WINEDLLOVERRIDES` option in the game's launcher options just for peace of mind:
+However, in order to ensure that it does load the correct files, you may want to add `d3d11` to the `WINEDLLOVERRIDES` option in the game's launcher options just for peace of mind:
 
 ```sh
 WINEDLLOVERRIDES="d3d11=n,b" %command%
@@ -42,15 +50,19 @@ s2fix runs the original game in a borderless window that covers the monitor, whe
 
 To get the game's own fullscreen or framed window back, set `borderless=0` under `[window]` in `s2prof.ini` and restart the game.
 
+### Land battles on a second thread (original game)
+
+In land battles, s2fix draws each frame on a second thread while the game works on the next one. That gives higher frame rates and one more frame of input lag. If you prefer the lower input lag, set `battle_render_thread=0` under `[pipeline]` in `s2prof.ini` and restart the game.
+
 ### AMD FSR 3.1 (original game)
 
 The original game's anti-aliasing options gain five AMD FSR 3.1 entries: FSR 3.1 (AA) at full resolution, and Quality, Balanced, Performance and Ultra Performance, which render below your resolution for more frames. Pick one like any anti-aliasing setting; the game keeps it for the next start.
 
-FSR needs a graphics card with Direct3D feature level 11.1 (NVIDIA GeForce GTX 900 series, AMD Radeon HD 7700 series, Intel 4th-generation Core graphics, or newer). Its sharpening is `sharpness` under `[fsr]` in `s2prof.ini` (0 to 1, 0.5 by default).
+FSR needs a graphics card with Direct3D feature level 11.1 (NVIDIA GeForce GTX 900 series, AMD Radeon HD 7700 series, Intel 4th-generation Core graphics, or newer). Its sharpening is `fsr_sharpness` under `[fsr]` in `s2prof.ini` (0 to 1, 0.5 by default).
 
 ### Frame rate cap
 
-To cap the frame rate, set `battle_fps_limit` (battles and the menus, the main menu included) and `campaign_fps_limit` (the campaign map) under `[fps]` in `s2prof.ini` to the frames a second you want (for example 60) and restart the game. 0, the default, is no cap. An older `s2prof.ini` with `fps_limit` still works: it caps both.
+To cap the frame rate, set `battle_fps_limit` (battles and the menus, the main menu included) and `campaign_fps_limit` (the campaign map) under `[fps]` in `s2prof.ini` to the frames a second you want (for example 60) and restart the game. 0, the default, is no cap.
 
 ### Custom Unit Detail
 
@@ -62,8 +74,8 @@ You don't need any hotkeys to play. Most are for comparing the game with the fix
 
 | Hotkey | Does |
 |---|---|
-| Ctrl+Shift+F10 | switches all fixes off and on (on at start) |
-| Ctrl+Shift+F9 | 20-second A/B capture: all fixes switch off and on every 2 s; the summary goes to the log |
+| Ctrl+Shift+F10 | switches the fixes that speed up the game off and on (on at start); FSR, borderless, the flip model, the graphics memory limit, the frame rate caps, Unit Detail and how long dead soldiers stay don't change |
+| Ctrl+Shift+F9 | 20-second A/B capture: the same fixes switch off and on every 2 s; the summary goes to the log |
 | Ctrl+Shift+F8 | 20-second capture without switching anything |
 | Ctrl+Shift+F6 | debug report (see "Reporting a problem") |
 | Ctrl+Shift+F5 | a snapshot, then the game rebuilds its graphics (see "When the picture goes wrong") |

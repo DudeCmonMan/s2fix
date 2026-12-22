@@ -3,12 +3,7 @@
 #include <string.h>
 #include <wchar.h>
 
-// fpslimit.dll against a stand-in engine: the ini's caps, whole numbers only, 0 or none off, the old fps_limit the
-// default each new key overrides; the rendering it wraps gets its arguments and gives back its result; at a cap no tick
-// ends before its slot, whatever its work; the campaign map's handler takes the campaign cap, any other the battle cap;
-// a tick over its slot doesn't make the next ones hurry; nothing is held while the debug report runs; the caps changed
-// live. A busy PC only delays the test's ticks, so each is checked against its slot (the time since the first, never
-// short), with the average loose.
+// fpslimit.dll against a stand-in engine. A busy PC only delays ticks: each is held to its slot, their average loosely.
 #define ENGINE_BYTES 0x1800000
 #define RENDER_RVA 0xafaf0
 #define RENDER_CALL_RVA 0xb7433
@@ -27,6 +22,7 @@ static volatile LONG fixes_on = 1, *battle, *campaign, report_on;
 static int failures, checks;
 static LONG renders, wrong_arguments;
 static LONGLONG frequency;
+static volatile DWORD render_thread;
 static S2Api api;
 static S2ModuleMain module_main;
 static HMODULE module;
@@ -119,11 +115,9 @@ static DWORD tick(void) {
     return ((DWORD(*)(void))(void *)(engine + TICK_RVA))();
 }
 
-// Each value NULL: the key is absent (all three: no ini at all). The engine's call is put back first, so each ini
-// installs afresh.
-static const char *install(const wchar_t *old, const wchar_t *battle_value, const wchar_t *campaign_value) {
+// NULL leaves that key out, both NULL the ini. The engine's call is put back first, so each ini installs afresh.
+static const char *install(const wchar_t *battle_value, const wchar_t *campaign_value) {
     DeleteFileW(INI);
-    if (old) WritePrivateProfileStringW(L"fps", L"fps_limit", old, INI);
     if (battle_value) WritePrivateProfileStringW(L"fps", L"battle_fps_limit", battle_value, INI);
     if (campaign_value) WritePrivateProfileStringW(L"fps", L"campaign_fps_limit", campaign_value, INI);
     make_engine();
@@ -193,7 +187,7 @@ int main(void) {
     DeleteFileW(INI);
     CopyFileW(L"modules\\fpslimit.dll", FOLDER L"\\fixes\\fpslimit.dll", FALSE);
     api = (S2Api){.engine = engine, .fix_enabled = &fixes_on, .log_line = log_line, .patch = patch, .check_engine = check_engine,
-                  .report_running = report_running};
+                  .report_running = report_running, .render_thread = &render_thread};
     module = LoadLibraryW(FOLDER L"\\fixes\\fpslimit.dll");
     module_main = module ? (S2ModuleMain)(void *)GetProcAddress(module, "s2_module_main") : NULL;
     battle = module ? (volatile LONG *)(void *)GetProcAddress(module, "battle_fps_limit") : NULL;
@@ -204,28 +198,24 @@ int main(void) {
         return finish();
     }
 
-    expect("no ini: off", install(NULL, NULL, NULL) != NULL && *battle == 0 && *campaign == 0);
-    expect("no values: off", install(L"", L"", L"") != NULL && *battle == 0 && *campaign == 0);
-    expect("battle_fps_limit=0 and campaign_fps_limit=0: off", install(NULL, L"0", L"0") != NULL && *battle == 0 && *campaign == 0);
+    expect("no ini: off", install(NULL, NULL) != NULL && *battle == 0 && *campaign == 0);
+    expect("no values: off", install(L"", L"") != NULL && *battle == 0 && *campaign == 0);
+    expect("battle_fps_limit=0 and campaign_fps_limit=0: off", install(L"0", L"0") != NULL && *battle == 0 && *campaign == 0);
     static const wchar_t *const not_whole[] = {L"60.5", L"abc", L"-5", L"60x", L"+60", L"0x3c"};
     for (size_t i = 0; i < sizeof not_whole / sizeof *not_whole; i++) {
         char what[80];
         snprintf(what, sizeof what, "battle_fps_limit=%ls is not a whole number: off", not_whole[i]);
-        expect(what, install(NULL, not_whole[i], NULL) != NULL && *battle == 0 && *campaign == 0);
+        expect(what, install(not_whole[i], NULL) != NULL && *battle == 0 && *campaign == 0);
     }
-    expect("an old ini's fps_limit=100 caps both", install(L"100", NULL, NULL) == NULL && *battle == 100 && *campaign == 100);
-    expect("battle_fps_limit=0 overrides fps_limit=100 in battle only", install(L"100", L"0", NULL) == NULL && *battle == 0 && *campaign == 100);
-    expect("campaign_fps_limit=40 overrides fps_limit=100 on the campaign map only",
-           install(L"100", NULL, L"40") == NULL && *battle == 100 && *campaign == 40);
-    expect("campaign_fps_limit=abc: no cap on the campaign map, fps_limit=100 in battle",
-           install(L"100", NULL, L"abc") == NULL && *battle == 100 && *campaign == 0);
-    expect("fps_limit=abc with battle_fps_limit=30: 30 in battle, none on the campaign map",
-           install(L"abc", L"30", NULL) == NULL && *battle == 30 && *campaign == 0);
+    expect("battle_fps_limit=30 alone: no cap on the campaign map", install(L"30", NULL) == NULL && *battle == 30 && *campaign == 0);
+    expect("campaign_fps_limit=40 alone: no cap in battle", install(NULL, L"40") == NULL && *battle == 0 && *campaign == 40);
+    expect("campaign_fps_limit=abc: no cap on the campaign map, battle_fps_limit=100 in battle",
+           install(L"100", L"abc") == NULL && *battle == 100 && *campaign == 0);
     api.report_running = NULL;
-    const char *older = install(NULL, L"100", L"50");
+    const char *older = install(L"100", L"50");
     api.report_running = report_running;
     expect("a host without report_running: refused", older && strstr(older, "older"));
-    BOOL installed = install(NULL, L"100", L"50") == NULL && *battle == 100 && *campaign == 50;
+    BOOL installed = install(L"100", L"50") == NULL && *battle == 100 && *campaign == 50;
     expect("battle_fps_limit=100 and campaign_fps_limit=50 install", installed);
     if (!installed) return finish();
     on_top("battle");

@@ -25,6 +25,7 @@ static const BYTE call_in_file[5] = {0xe8, 0x79, 0xd2, 0xff, 0xff};
 
 static int failures, checks, log_lines;
 static BYTE *block_end;
+static volatile DWORD render_thread;
 static S2Api api;
 static struct {
     int calls;
@@ -199,6 +200,7 @@ int main(int argc, char **argv) {
 
     api.log_line = log_line;
     api.patch = patch;
+    api.render_thread = &render_thread;
     expect("without mss32.dll the fix declines", module_main(&api) != NULL);
 
     *next = stand_in_filter;

@@ -9,6 +9,7 @@
 
 static BYTE *engine;
 static volatile LONG fixes_on = 1;
+static volatile DWORD render_thread;
 static int failures, checks;
 
 static void log_line(const char *format, ...) {
@@ -68,7 +69,8 @@ int main(void) {
     // Held open while the module loads, as the engine holds its packs.
     HANDLE mod_handle = CreateFileW(mod_pack, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ, NULL, CREATE_ALWAYS, 0, NULL);
 
-    S2Api api = {.engine = engine, .fix_enabled = &fixes_on, .log_line = log_line, .patch = patch, .register_switch = register_switch};
+    S2Api api = {.engine = engine, .fix_enabled = &fixes_on, .log_line = log_line, .patch = patch, .register_switch = register_switch,
+                 .render_thread = &render_thread};
     HMODULE module = LoadLibraryW(L"modules\\lookupcache.dll");
     S2ModuleMain module_main = module ? (S2ModuleMain)(void *)GetProcAddress(module, "s2_module_main") : NULL;
     const char *error = module_main ? module_main(&api) : "modules\\lookupcache.dll not found";

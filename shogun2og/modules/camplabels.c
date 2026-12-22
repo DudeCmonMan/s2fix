@@ -150,7 +150,7 @@ static BOOL read_hz(void) {
         if (slash) *slash = 0;
     }
     wcscat(path, L"\\s2prof.ini");
-    GetPrivateProfileStringW(L"camplabels", L"hz", L"", text, sizeof text / sizeof *text, path);
+    GetPrivateProfileStringW(L"settlements", L"settlement_rebellion_checks_per_second", L"", text, sizeof text / sizeof *text, path);
     if (!text[0]) return TRUE;
     wchar_t *end;
     unsigned long value = wcstoul(text, &end, 10);
@@ -186,8 +186,8 @@ __declspec(dllexport) const char *s2_module_main(const S2Api *host) {
     error = patch_call(api->engine + TEST_CALL_RVA, camplabels_engine_test, (const BYTE *)(void *)camplabels_stub);
     if (!error && period) error = patch_call(api->engine + REFRESH_CALL_RVA, api->engine + LAYOUT_RVA, (const BYTE *)(void *)refresh_label);
     if (error) return error;
-    if (!whole_number) api->log_line("camplabels: hz in s2prof.ini is not a whole number; using %d", DEFAULT_HZ);
-    if (!period) api->log_line("camplabels: hz=0, so the player's own settlements ask every time; the others are still skipped");
+    if (!whole_number) api->log_line("camplabels: settlement_rebellion_checks_per_second in s2prof.ini is not a whole number; using %d", DEFAULT_HZ);
+    if (!period) api->log_line("camplabels: settlement_rebellion_checks_per_second=0, so the player's own settlements ask every time; the others are still skipped");
     HANDLE thread = CreateThread(NULL, 0, report_loop, NULL, 0, NULL);
     if (thread) CloseHandle(thread);
     api->register_switch("camplabels", &labels_enabled, NULL);
