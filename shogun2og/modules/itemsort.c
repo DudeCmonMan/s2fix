@@ -30,7 +30,7 @@ __declspec(dllexport) volatile ListStats list_stats[LISTS];
 __declspec(dllexport) EarlySort early_sort;
 static int sort_helpers;
 __declspec(dllexport) volatile LONG sort_enabled = 1;
-// Orders list C's ties by instance texture (+0x124): each change of it opens a new instancing group.
+// Orders list C by what opens a new instancing group: mesh, instance texture, blood and render group, but not the pose.
 __declspec(dllexport) volatile LONG tie_grouping = 1;
 // Merges a sorted list's short unsorted tail instead of radix-sorting the list.
 __declspec(dllexport) volatile LONG tail_merge = 1;

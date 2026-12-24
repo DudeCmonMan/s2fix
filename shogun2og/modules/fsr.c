@@ -174,9 +174,7 @@
 #define TEXTURE_WRAPPER_RVA 0x13e3500
 #define GET_RENDERER_SLOT (0x84 / 4)
 #define TEXTURE_ROWS_SLOT (0x64 / 4)
-#define TEXTURE_MAP_SLOT (0x20 / 4)
-#define TEXTURE_UNMAP_SLOT (0x24 / 4)
-#define MAP_WRITE_DISCARD 4
+#define RENDERER_CONTEXT 0x8
 #define DRAW_TRACKER_RVA 0x2cf740
 // The campaign map's draws of a character and of its other animated models (thiscall object, 5 arguments, ret 0x14).
 #define CAMPAIGN_CHARACTER_DRAW_RVA 0x898ea0
@@ -330,6 +328,8 @@
 #define RIGID_ITEM_INSTANCE 0xc
 #define BONE_BYTES 48
 #define PREVIOUS_BONES 4096
+#define BONE_TEXEL_BYTES 16
+#define MOST_BONE_STAGING 12
 #define SOLDIER_BITS 16
 #define SOLDIER_SLOTS (1 << SOLDIER_BITS)
 #define PALETTE_SLOTS SOLDIER_SLOTS
@@ -426,8 +426,6 @@ typedef void(__attribute__((thiscall)) *FillTextureFn)(BYTE *node, BYTE *texture
 typedef DWORD(__attribute__((thiscall)) *RowsFn)(BYTE *texture);
 typedef BYTE *(__attribute__((thiscall)) *WrapperFn)(BYTE *texture);
 typedef BYTE *(__attribute__((thiscall)) *GetRendererFn)(BYTE *device);
-typedef BYTE(__attribute__((thiscall)) *MapFn)(BYTE *wrapper, BYTE *renderer, DWORD subresource, DWORD type, BYTE **data, DWORD *pitch, DWORD a, DWORD b);
-typedef void(__attribute__((thiscall)) *UnmapFn)(BYTE *wrapper, BYTE *renderer, DWORD subresource);
 typedef DWORD(__attribute__((thiscall)) *ImposterAddFn)(BYTE *manager, DWORD slot, DWORD a2, const float *position, DWORD a4, DWORD a5, DWORD a6,
                                                         DWORD a7);
 typedef void(__attribute__((thiscall)) *ImposterWriterFn)(BYTE *manager, BYTE *entry, DWORD a2, DWORD a3, DWORD a4, DWORD a5);
@@ -636,6 +634,8 @@ __declspec(dllexport) volatile LONG fsr_units = 1;
 __declspec(dllexport) volatile LONG fsr_weather = 1;
 // 0 hands the bone fill, the gathers and the soldier hooks back to the engine's own work, to time the wider layout.
 __declspec(dllexport) volatile LONG fsr_fill = 1, fsr_gather = 1, fsr_track = 1;
+// 0 rewrites the bone textures in place, as the engine does.
+__declspec(dllexport) volatile LONG fsr_bone_staging = 1;
 // 0 leaves the engine its own shaders from the next shader load (an AA change).
 __declspec(dllexport) volatile LONG fsr_shaders = 1;
 __declspec(dllexport) FsrFrameHookFn volatile fsr_frame_hook;
@@ -715,6 +715,8 @@ static DrawTrackerFn original_draw_tracker;
 static CampaignDrawFn original_campaign_character, original_campaign_model;
 static PoseAppendFn original_pose_append;
 static FillTextureFn original_fill_texture;
+static ID3D11Texture2D *bone_staging[MOST_BONE_STAGING];
+static int bone_staging_count, oldest_staging;
 static GatherFn original_rigid_gather;
 static volatile LONG full_tables;
 
@@ -838,6 +840,8 @@ static void stop(const char *why) {
 
 // A rebuild may also take the device away, and FSR's objects would keep it alive: all of it goes, made again next frame.
 static void release_targets(void) {
+    for (int i = 0; i < bone_staging_count; i++) ID3D11Texture2D_Release(bone_staging[i]);
+    bone_staging_count = oldest_staging = 0;
     if (fsr_device) fsr_shutdown();
     fsr_device = NULL;
     fsr_color = fsr_depth = fsr_velocity = fsr_mask = fsr_target = NULL;
@@ -1622,7 +1626,34 @@ static const BYTE *previous_bones(BYTE *palette, const BYTE *current, DWORD bone
     return (const BYTE *)(histories[drawn + 1]->bones + previous->bones[k]);
 }
 
-// The engine's fill (WRITE_DISCARD, this frame's bones from texel 0) with the previous frame's from texel 256.
+// The oldest staging texture, or a new one while the GPU still copies from that.
+static ID3D11Texture2D *map_bone_staging(ID3D11DeviceContext *context, ID3D11Texture2D *texture, D3D11_MAPPED_SUBRESOURCE *mapped) {
+    BOOL full = bone_staging_count == MOST_BONE_STAGING;
+    if (bone_staging_count) {
+        ID3D11Texture2D *oldest = bone_staging[oldest_staging];
+        if (SUCCEEDED(ID3D11DeviceContext_Map(context, (ID3D11Resource *)oldest, 0, D3D11_MAP_WRITE, full ? 0 : D3D11_MAP_FLAG_DO_NOT_WAIT, mapped))) {
+            oldest_staging = (oldest_staging + 1) % bone_staging_count;
+            return oldest;
+        }
+    }
+    if (full) return NULL;
+    D3D11_TEXTURE2D_DESC desc;
+    ID3D11Texture2D_GetDesc(texture, &desc);
+    desc.Usage = D3D11_USAGE_STAGING, desc.BindFlags = 0, desc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+    ID3D11Device *d3d;
+    ID3D11DeviceContext_GetDevice(context, &d3d);
+    ID3D11Texture2D *staging = NULL;
+    HRESULT status = ID3D11Device_CreateTexture2D(d3d, &desc, NULL, &staging);
+    ID3D11Device_Release(d3d);
+    if (FAILED(status)) return NULL;
+    memmove(bone_staging + oldest_staging + 1, bone_staging + oldest_staging, (bone_staging_count - oldest_staging) * sizeof *bone_staging);
+    bone_staging[oldest_staging] = staging;
+    oldest_staging = (oldest_staging + 1) % ++bone_staging_count;
+    return SUCCEEDED(ID3D11DeviceContext_Map(context, (ID3D11Resource *)staging, 0, D3D11_MAP_WRITE, 0, mapped)) ? staging : NULL;
+}
+
+// The engine's fill (this frame's bones from texel 0) with the previous frame's from texel 256. Copied from staging: the
+// driver would hold a whole new texture for each WRITE_DISCARD, and stalls every map once 128 MB are held.
 static void __attribute__((thiscall)) fill_texture_hook(BYTE *node, BYTE *texture, DWORD first) {
     if (!fsr_fill) {
         original_fill_texture(node, texture, first);
@@ -1633,12 +1664,14 @@ static void __attribute__((thiscall)) fill_texture_hook(BYTE *node, BYTE *textur
     BYTE *device = *(BYTE **)(engine + RENDER_DEVICE_RVA);
     BYTE *renderer = ((GetRendererFn)(*(void ***)device)[GET_RENDERER_SLOT])(device);
     BYTE *wrapper = ((WrapperFn)(engine + TEXTURE_WRAPPER_RVA))(texture);
-    BYTE *data = NULL;
-    DWORD pitch = 0;
-    if (!((MapFn)(*(void ***)wrapper)[TEXTURE_MAP_SLOT])(wrapper, renderer, 0, MAP_WRITE_DISCARD, &data, &pitch, 0, 0)) return;
+    ID3D11Resource *resource = *(ID3D11Resource **)(wrapper + WRAPPER_TEXTURE);
+    ID3D11DeviceContext *context = *(ID3D11DeviceContext **)(renderer + RENDERER_CONTEXT);
+    D3D11_MAPPED_SUBRESOURCE mapped;
+    ID3D11Texture2D *staging = fsr_bone_staging ? map_bone_staging(context, (ID3D11Texture2D *)resource, &mapped) : NULL;
+    if (!staging && FAILED(ID3D11DeviceContext_Map(context, resource, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) return;
     BYTE **poses = *(BYTE ***)(node + NODE_POSES);
     for (DWORD r = 0; r < rows; r++) {
-        BYTE *palette = poses[first + r], *row = data + (size_t)r * pitch;
+        BYTE *palette = poses[first + r], *row = (BYTE *)mapped.pData + (size_t)r * mapped.RowPitch;
         DWORD bones = *(DWORD *)(palette + PALETTE_BONES);
         if (bones > PREVIOUS_BONES / BONE_BYTES) bones = PREVIOUS_BONES / BONE_BYTES;
         const BYTE *current = *(BYTE **)(palette + PALETTE_DATA);
@@ -1646,7 +1679,10 @@ static void __attribute__((thiscall)) fill_texture_hook(BYTE *node, BYTE *textur
         memcpy(row + PREVIOUS_BONES, previous_bones(palette, current, bones), bones * BONE_BYTES);
     }
     fsr_counts[FSR_UNIT_ROWS] += rows;
-    ((UnmapFn)(*(void ***)wrapper)[TEXTURE_UNMAP_SLOT])(wrapper, renderer, 0);
+    ID3D11DeviceContext_Unmap(context, staging ? (ID3D11Resource *)staging : resource, 0);
+    if (!staging || !rows) return;
+    D3D11_BOX used = {0, 0, 0, 2 * PREVIOUS_BONES / BONE_TEXEL_BYTES, rows, 1};
+    ID3D11DeviceContext_CopySubresourceRegion(context, resource, 0, 0, 0, 0, (ID3D11Resource *)staging, 0, &used);
 }
 
 static size_t history_bytes(void) {
@@ -2335,6 +2371,7 @@ static const char *install_units(void) {
         if (!(histories[i] = VirtualAlloc(NULL, history_bytes(), i < 2 ? MEM_COMMIT | MEM_RESERVE : MEM_RESERVE, PAGE_READWRITE)))
             return "no memory for the units' history";
     if ((tracker_slot = TlsAlloc()) == TLS_OUT_OF_INDEXES) return "no thread-local slot for the units' history";
+    api->on_graphics_reset(release_targets, NULL);
     const char *error = api->patch(engine + BONE_WIDTH_PUSH_RVA, bone_width_push, bone_width_wide, sizeof bone_width_wide);
     if (!error) error = api->patch(engine + WEIGHTED_RECORD_SIZE_RVA, record_size, record_size_wide, sizeof record_size_wide);
     if (!error) error = api->patch(engine + WEIGHTED_B_RECORD_SIZE_RVA, record_size, record_size_wide, sizeof record_size_wide);
@@ -2474,7 +2511,6 @@ static const char *install_pass(void) {
     const char *error = patch_slot(ALPHA_POSTPASS_SLOT_RVA, (void *)alpha_postpass_hook, (void **)&original_alpha_postpass);
     if (!error) error = patch_slot(EFFECTS_POSTPASS_SLOT_RVA, (void *)effects_postpass_hook, (void **)&original_effects_postpass);
     if (!error) error = patch_slot(ALPHA_PREPASS_SLOT_RVA, (void *)alpha_prepass_hook, (void **)&original_alpha_prepass);
-    if (!error) api->on_graphics_reset(release_targets, NULL);
     return error;
 }
 

@@ -14,4 +14,6 @@ static const S2Check portraitprep_checks[] = {
     {0x14aba00, 0x10, 0x1859751dc6ef3ce1ull, 1, "list A sort"},
     {0x137dbed, 0x7, 0x56213c590a130a1aull, 0, "reference to the engine global"},
     {0x1401ce0, 0x10, 0xf8cf4a29c21af1eeull, 1, "frame present (counts the frames)"},
+    {0x144fce0, 0x5b, 0xd722665df87044dcull, 0, "renderer's map, its context"},
+    {0x143bda0, 0x58, 0x87307c583d3f1355ull, 0, "texture wrapper constructor"},
 };

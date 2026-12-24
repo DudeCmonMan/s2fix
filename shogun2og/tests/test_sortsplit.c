@@ -84,12 +84,12 @@ static DWORD WINAPI hold_helpers(LPVOID unused) {
 }
 
 // The value-th key in the list kind's order; every field the kind compares differs somewhere.
-static void put_key(ListKind kind, uint8_t *item, uint32_t value) {
+static void put_key(ListKind kind, int grouping, uint8_t *item, uint32_t value) {
     uint32_t low = value % 12, pose = low / 6, block = low / 3 % 2, group = 0x30000000u + low * 8, texture = 0xffffffff;
     uint64_t mesh = (uint64_t)(value / 12) << 36 | 0x20000010u;
     float param = (float)(low % 3) - 1.0f;
     if (kind == LIST_A) texture = low / 4, group = 0x30000000u + low % 4 * 8;
-    if (kind == LIST_C) texture = next_random(), group = 0x30000000u;
+    if (kind == LIST_C) texture = grouping ? pose : next_random(), pose = grouping ? next_random() : pose, group = 0x30000000u;
     memcpy(item + ITEM_MESH_OFFSET, &mesh, sizeof mesh);
     memcpy(item + ITEM_GROUP_OFFSET, &group, sizeof group);
     memcpy(item + ITEM_TEXTURE_OFFSET, &texture, sizeof texture);
@@ -102,7 +102,7 @@ enum { RANDOM, IN_ORDER, SHORT_TAIL, LONG_TAIL, ALL_EQUAL, REVERSED, TWO_RUNS, S
 static const char *const shape_names[SHAPES] = {"random",   "in order", "a short tail",      "a long tail", "all equal",
                                                 "reversed", "two runs", "one stray item", "soldiers"};
 
-static void fill_list(ListKind kind, int shape, uint32_t count, uint32_t distinct) {
+static void fill_list(ListKind kind, int grouping, int shape, uint32_t count, uint32_t distinct) {
     // A short tail behind a stray item must not be taken for all that is unsorted.
     BOOL short_tail = shape == SHORT_TAIL || (shape == STRAY && below(2));
     uint32_t tail = short_tail ? 1 + below(TAIL_MAX) : shape == LONG_TAIL ? TAIL_MAX + 1 + below(count / 4) : 0;
@@ -116,7 +116,7 @@ static void fill_list(ListKind kind, int shape, uint32_t count, uint32_t distinc
         if (shape == ALL_EQUAL || (shape == STRAY && i == start)) value = 0;
         if (shape == TWO_RUNS) value = (uint32_t)(i < start ? (uint64_t)i * distinct / start : (uint64_t)(i - start) * distinct / (count - start));
         if (shape == SOLDIERS) value = (i / (parts * soldiers) * 7919 + i % parts * 104729) % distinct;
-        put_key(kind, source + (size_t)i * RENDER_ITEM_SIZE, value);
+        put_key(kind, grouping, source + (size_t)i * RENDER_ITEM_SIZE, value);
     }
 }
 
@@ -136,7 +136,7 @@ static int check_lists(void) {
         uint32_t spread = c % 4 == 0 ? 3 : c % 4 == 1 ? MOST_ITEMS - SORT_SPLIT_MIN + 1 : 8000;
         uint32_t count = SORT_SPLIT_MIN + below(spread), distinct = 1 + below(below(3) ? 200 : 2000);
         size_t bytes = (size_t)count * RENDER_ITEM_SIZE;
-        fill_list(kind, shape, count, distinct);
+        fill_list(kind, grouping, shape, count, distinct);
         memcpy(expected, source, bytes);
         int expected_merged = 0;
         long long expected_moved = sort_render_items(kind, grouping, expected, expected + bytes, 1, 1, &expected_merged);

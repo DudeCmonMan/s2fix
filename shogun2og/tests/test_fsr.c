@@ -91,6 +91,10 @@ static const char *no_hook(BYTE *target, const BYTE *prologue, size_t size, cons
     return NULL;
 }
 
+static void on_reset(void (*before)(void), void (*after)(void)) {
+    (void)before, (void)after;
+}
+
 static void on_handoff(void (*callback)(void)) {
     handoff_callback = callback;
 }
@@ -607,7 +611,8 @@ static void jump(DWORD rva, const void *target) {
 // Against no engine only the histories are really made.
 static const char *install(void) {
     static void *no_vtable[GATHERER_VTABLE_ENTRIES];
-    static S2Api test_api = {.log_line = test_log, .patch = no_patch, .hook = no_hook, .frames_overlap = &overlap, .on_frame_handoff = on_handoff};
+    static S2Api test_api = {.log_line = test_log, .patch = no_patch, .hook = no_hook, .frames_overlap = &overlap, .on_frame_handoff = on_handoff,
+                             .on_graphics_reset = on_reset};
     api = &test_api;
     engine = VirtualAlloc(NULL, RENDER_DEVICE_RVA + 4, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
     *(void ***)(engine + BANNER_GATHERER_VTABLE_IMMEDIATE_RVA) = *(void ***)(engine + RIGID_GATHERER_VTABLE_IMMEDIATE_RVA) = no_vtable;

@@ -66,6 +66,12 @@ jobs:
           "$RUNNER_TEMP/test_fsr_og.exe"
           i686-w64-mingw32-gcc $OG_FLAGS -o "$RUNNER_TEMP/test_graphicsreset_og.exe" shogun2og/tests/test_graphicsreset.c
           "$RUNNER_TEMP/test_graphicsreset_og.exe"
+          i686-w64-mingw32-gcc $OG_FLAGS -o "$RUNNER_TEMP/test_framering_og.exe" shogun2og/tests/test_framering.c -ld3d11 -ldxguid
+          "$RUNNER_TEMP/test_framering_og.exe"
+          i686-w64-mingw32-gcc $OG_FLAGS -o "$RUNNER_TEMP/test_bonestaging_og.exe" shogun2og/tests/test_bonestaging.c -lntdll -lsynchronization -ld3d11 -ldxguid
+          "$RUNNER_TEMP/test_bonestaging_og.exe"
+          i686-w64-mingw32-gcc $OG_FLAGS -o "$RUNNER_TEMP/test_portraitfill_og.exe" shogun2og/tests/test_portraitfill.c -ld3d11 -ldxguid
+          "$RUNNER_TEMP/test_portraitfill_og.exe"
 
       - name: Build and package
         run: |

@@ -9,7 +9,7 @@
 #define ITEM_TEXTURE_OFFSET 0x124
 #define ITEM_PARAM_BLOCK_OFFSET 0x12c
 #define ITEM_PARAM_VALUE_OFFSET 0x130
-#define MAX_KEY_WORDS 4
+#define MAX_KEY_WORDS 3
 #define PREFETCH_DISTANCE 16
 #define CACHE_LINE 64
 #define TAIL_MAX 64
@@ -48,11 +48,10 @@ static int item_key(ListKind list, int tie_grouping, const uint8_t *item, uint64
         words[1] = item_u32(item, ITEM_GROUP_OFFSET);
         return 2;
     default:
-        words[1] = (uint64_t)item_u32(item, ITEM_POSE_OFFSET) << 32 | item_u32(item, ITEM_PARAM_BLOCK_OFFSET);
+        // The engine sorts by pose, which opens no draw of its own when instancing but scatters the items that could share one.
+        words[1] = (uint64_t)item_u32(item, tie_grouping ? ITEM_TEXTURE_OFFSET : ITEM_POSE_OFFSET) << 32 | item_u32(item, ITEM_PARAM_BLOCK_OFFSET);
         words[2] = (uint64_t)ordered_float(item_u32(item, ITEM_PARAM_VALUE_OFFSET)) << 32 | item_u32(item, ITEM_GROUP_OFFSET);
-        if (!tie_grouping) return 3;
-        words[3] = item_u32(item, ITEM_TEXTURE_OFFSET);
-        return 4;
+        return 3;
     }
 }
 

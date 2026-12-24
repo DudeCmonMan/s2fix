@@ -1,5 +1,7 @@
+#define COBJMACROS
 #include "../s2module.h"
 #include "../checks/portraitprep.h"
+#include <d3d11.h>
 #include <stdint.h>
 #include <string.h>
 
@@ -38,7 +40,13 @@
 #define POSE_COUNT 0x180
 #define POSE_ROWS 0x184
 #define BONE_BYTES 48
-#define MAP_WRITE_DISCARD 4
+#define BONE_TEXELS 256
+#define BONE_ROW_BYTES 4096
+#define WRAPPER_TEXTURE 0x18
+#define RENDERER_CONTEXT 0x8
+// A UI model adds one pose; the ring outlasts the frames the GPU may be behind.
+#define STAGING_ROWS 4
+#define STAGING_TEXTURES 12
 #define NODE_INSTANCING 0x1c8
 #define NODE_INSTANCING_OFF 0x1ca
 
@@ -51,9 +59,6 @@ typedef void (*SortFn)(BYTE *first, BYTE *last, uint32_t count, BYTE *context);
 typedef uint32_t(__attribute__((thiscall)) *RowsFn)(BYTE *texture);
 typedef BYTE *(__attribute__((thiscall)) *WrapperFn)(BYTE *texture);
 typedef BYTE *(__attribute__((thiscall)) *GetRendererFn)(BYTE *device);
-typedef BYTE(__attribute__((thiscall)) *MapFn)(BYTE *wrapper, BYTE *renderer, uint32_t subresource, uint32_t type, BYTE **data, uint32_t *pitch, uint32_t a,
-                                             uint32_t b);
-typedef void(__attribute__((thiscall)) *UnmapFn)(BYTE *wrapper, BYTE *renderer, uint32_t subresource);
 
 typedef struct {
     LONG64 calls, shortcuts, fallbacks, items_keyed, rows_written, full_fills;
@@ -61,6 +66,8 @@ typedef struct {
 
 __declspec(dllexport) volatile LONG portrait_prepare = 1;
 __declspec(dllexport) volatile LONG portrait_fill = 1;
+// 0 rewrites the bone texture in place, as the engine does.
+__declspec(dllexport) volatile LONG portrait_staging = 1;
 __declspec(dllexport) volatile Stats portrait_stats;
 
 static const BYTE prepare_prologue[] = {0x51, 0x56, 0x57, 0x8b, 0xf9};
@@ -74,6 +81,8 @@ static UiModelFn original_ui_model;
 static int in_ui_model;
 static BYTE *prepared_node;
 static uint32_t prepared_frame, prepared_a, prepared_b, prepared_rows;
+static ID3D11Texture2D *staging_ring[STAGING_TEXTURES];
+static int next_staging;
 
 // Moves only between two frames' drawing, so it names the frame being drawn even while main updates the next.
 static uint32_t frame_counter(void) {
@@ -112,21 +121,52 @@ static uint32_t texture_rows(BYTE *texture) {
     return ((RowsFn)(*(void ***)texture)[0x64 / 4])(texture);
 }
 
-// Mirrors 0x114c5470's fill for rows [first, end) only; the rows WRITE_DISCARD drops are read by nothing after this.
+static void release_staging(void) {
+    for (int i = 0; i < STAGING_TEXTURES; i++) {
+        if (staging_ring[i]) ID3D11Texture2D_Release(staging_ring[i]);
+        staging_ring[i] = NULL;
+    }
+}
+
+static ID3D11Texture2D *take_staging(ID3D11DeviceContext *context, ID3D11Texture2D *texture) {
+    ID3D11Texture2D **staging = &staging_ring[next_staging];
+    next_staging = (next_staging + 1) % STAGING_TEXTURES;
+    if (*staging) return *staging;
+    D3D11_TEXTURE2D_DESC desc;
+    ID3D11Texture2D_GetDesc(texture, &desc);
+    desc.Width = BONE_TEXELS, desc.Height = STAGING_ROWS;
+    desc.Usage = D3D11_USAGE_STAGING, desc.BindFlags = 0, desc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+    ID3D11Device *d3d;
+    ID3D11DeviceContext_GetDevice(context, &d3d);
+    if (FAILED(ID3D11Device_CreateTexture2D(d3d, &desc, NULL, staging))) *staging = NULL;
+    ID3D11Device_Release(d3d);
+    return *staging;
+}
+
+// Mirrors 0x114c5470's fill for rows [first, end) only. Copied from staging: the driver would hold a whole new texture
+// for each WRITE_DISCARD, and stalls every map once 128 MB are held.
 static void fill_rows(BYTE *node, BYTE *texture, uint32_t start, uint32_t first, uint32_t end) {
     BYTE *engine = api->engine, *device = *(BYTE **)(engine + RENDER_DEVICE_RVA);
     BYTE *renderer = ((GetRendererFn)(*(void ***)device)[GET_RENDERER_SLOT / 4])(device);
     BYTE *wrapper = ((WrapperFn)(engine + TEXTURE_WRAPPER_RVA))(texture);
-    BYTE *data = NULL;
-    uint32_t pitch = 0;
-    if (!((MapFn)(*(void ***)wrapper)[0x20 / 4])(wrapper, renderer, 0, MAP_WRITE_DISCARD, &data, &pitch, 0, 0)) return;
+    ID3D11Resource *resource = *(ID3D11Resource **)(wrapper + WRAPPER_TEXTURE);
+    ID3D11DeviceContext *context = *(ID3D11DeviceContext **)(renderer + RENDERER_CONTEXT);
+    ID3D11Resource *staging = portrait_staging ? (ID3D11Resource *)take_staging(context, (ID3D11Texture2D *)resource) : NULL;
+    ID3D11Resource *target = staging ? staging : resource;
+    uint32_t target_start = staging ? first : start;
+    D3D11_MAPPED_SUBRESOURCE mapped;
+    if (FAILED(ID3D11DeviceContext_Map(context, target, 0, staging ? D3D11_MAP_WRITE : D3D11_MAP_WRITE_DISCARD, 0, &mapped))) return;
     BYTE **rows = *(BYTE ***)(node + POSE_ROWS);
     for (uint32_t row = first; row < end; row++) {
         uint32_t bytes = *(uint32_t *)(rows[row] + 4) * BONE_BYTES;
-        memcpy(data + (size_t)(row - start) * pitch, *(BYTE **)(rows[row] + 8), bytes < pitch ? bytes : pitch);
+        memcpy((BYTE *)mapped.pData + (size_t)(row - target_start) * mapped.RowPitch, *(BYTE **)(rows[row] + 8),
+               bytes < BONE_ROW_BYTES ? bytes : BONE_ROW_BYTES);
     }
-    ((UnmapFn)(*(void ***)wrapper)[0x24 / 4])(wrapper, renderer, 0);
+    ID3D11DeviceContext_Unmap(context, target, 0);
     portrait_stats.rows_written += end - first;
+    if (!staging) return;
+    D3D11_BOX used = {0, 0, 0, BONE_TEXELS, end - first, 1};
+    ID3D11DeviceContext_CopySubresourceRegion(context, resource, 0, 0, first - start, 0, staging, 0, &used);
 }
 
 // The engine's fill with only rows [first, count) written, into the textures and rows it would put them in.
@@ -141,7 +181,7 @@ static void fill_new_rows(BYTE *node, uint32_t first) {
             }
     } else {
         uint32_t start = 0;
-        for (uint32_t i = textures; i-- > 0 && start <= count;) {
+        for (uint32_t i = textures; i-- > 0 && start < count;) {
             uint32_t rows = texture_rows(texture[i]), end = start + rows < count ? start + rows : count;
             if (first < end) fill_rows(node, texture[i], start, first > start ? first : start, end);
             start += rows;
@@ -176,7 +216,8 @@ static void __attribute__((thiscall)) prepare_now_hook(BYTE *node) {
     BYTE *items_a = *(BYTE **)(node + LIST_A_ITEMS);
     key_items(node, items_a, prepared_a, count_a);
     key_items(node, *(BYTE **)(node + LIST_B_ITEMS), prepared_b, count_b);
-    if (portrait_fill && node[NODE_ROWS_DIRTY] && *(uint32_t *)(node + POSE_COUNT) >= prepared_rows) {
+    // Fewer rows than prepared wrap round to a large count, for the whole fill too.
+    if (portrait_fill && node[NODE_ROWS_DIRTY] && *(uint32_t *)(node + POSE_COUNT) - prepared_rows <= STAGING_ROWS) {
         fill_new_rows(node, prepared_rows);
     } else {
         ((NodeFn)(engine + FILL_TEXTURES_RVA))(node);
@@ -218,6 +259,7 @@ __declspec(dllexport) const char *s2_module_main(const S2Api *host) {
     if (!api->main_thread) return "the host is older than this module (no main_thread)";
     static const BYTE call_site[] = {0xff, 0x90, 0x84, 0x00, 0x00, 0x00};
     if (memcmp(api->engine + 0x10ddfdc, call_site, sizeof call_site)) return "the UI model's prepare call differs from the analysed build";
+    api->on_graphics_reset(release_staging, NULL);
     const char *error = api->hook(api->engine + UI_MODEL_RVA, ui_model_prologue, sizeof ui_model_prologue, (const void *)ui_model_hook, (void **)&original_ui_model);
     if (!error)
         error = api->hook(api->engine + PREPARE_RVA, prepare_prologue, sizeof prepare_prologue, (const void *)prepare_hook, (void **)&original_prepare);
@@ -227,5 +269,6 @@ __declspec(dllexport) const char *s2_module_main(const S2Api *host) {
     if (error) return error;
     api->register_switch("portraitprep", &portrait_prepare, report);
     api->register_switch("portraitfill", &portrait_fill, report);
+    api->register_switch("portraitstaging", &portrait_staging, report);
     return NULL;
 }

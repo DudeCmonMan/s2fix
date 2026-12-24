@@ -54,6 +54,8 @@ static const S2Check fsr_checks[] = {
     {0x14c56d0, 0x9d, 0xa6211525224fba0bull, 0, "rigid unit instance gather"},
     {0x1769628, 0x4, 0x742a22449fc31decull, 0, "rigid unit instance gather slot"},
     {0x14c5470, 0x13d, 0x3381076994d0c427ull, 0, "bone texture fill"},
+    {0x144fce0, 0x5b, 0xd722665df87044dcull, 0, "renderer's map, its context"},
+    {0x143bda0, 0x58, 0x87307c583d3f1355ull, 0, "texture wrapper constructor"},
     {0x13e3500, 0x8, 0xddf118f8f6bc198eull, 1, "texture wrapper getter"},
     {0x2cf740, 0x1367, 0xe445adf8777e7522ull, 0, "entity draw"},
     {0x898ea0, 0x5a99, 0x3c9079b1ad69cb22ull, 0, "campaign character draw (adds the character's model to the Variant node)"},

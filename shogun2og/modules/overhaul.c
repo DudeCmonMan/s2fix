@@ -1,6 +1,7 @@
 #define _WIN32_WINNT 0x0A00
 #define COBJMACROS
 #include "../s2module.h"
+#include "../framering.h"
 #include "../helpercount.h"
 #include "../spinwait.h"
 #include "../checks/overhaul.h"
@@ -47,6 +48,17 @@
 #define VERTEX_BUFFER_VTABLE_RVA 0x17665f8
 // Small clones that grow: a list's first map renames the whole buffer, and the address space is 32-bit.
 #define RING_CLONE_BYTES (256 * 1024)
+// Each twice the one before; the last is past any map.
+#define CLONE_SIZES 14
+// Each list leaves its last chunk of the ring partly unused.
+#define RING_CHUNK_BYTES (64 * 1024)
+// The engine rounds a ring's positions up to this.
+#define RING_ALIGNMENT 32
+#define VERTEX_BUFFER_SLOTS 5
+#define MAP_SLOT (0xc / 4)
+#define UNMAP_SLOT (0x10 / 4)
+#define MAP_BUFFER_RVA 0x1482490
+#define UNMAP_BUFFER_RVA 0x14a2540
 #define TEXTURE_SET_RVA 0x1449ef0
 #define BUILD_SRV_LIST_RVA 0x1452220
 #define SHADER_TEXTURE_SIZE 0x20
@@ -207,6 +219,7 @@ typedef BYTE(__attribute__((thiscall)) *MaterialWriterFn)(BYTE *effect, void *vi
 
 typedef struct {
     uint64_t draws, instances, elements, frames;
+    uint64_t clone_data, clone_copies, clone_copy_bytes;
 } WorkCounts;
 
 enum { JOB_BATCH, JOB_SINGLE, JOB_PACKET };
@@ -237,8 +250,9 @@ typedef struct {
 
 typedef struct {
     BYTE *original, *copy;
-    ID3D11Buffer *buffer;
-    uint32_t bytes, grows;
+    ID3D11Buffer *buffers[CLONE_SIZES];
+    uint32_t smallest, grows;
+    int size;
 } Clone;
 
 typedef struct {
@@ -461,8 +475,8 @@ __declspec(dllexport) volatile LONG overhaul_workers = 3;
 // Set by the contention fix: main waits on the workers, so they run above normal and spin only briefly when idle.
 __declspec(dllexport) volatile LONG overhaul_worker_priority;
 __declspec(dllexport) volatile LONG overhaul_spin_us = 50;
-// Bit = view type: 1 the shadow map, 24 the G-buffer; other views are too small to pay.
-__declspec(dllexport) volatile uint64_t overhaul_views = 1ull << 1 | 1ull << 24;
+// Bit = view type: 1 the shadow map, 3 the water reflection, 24 the G-buffer; other views are too small to pay.
+__declspec(dllexport) volatile uint64_t overhaul_views = 1ull << 1 | 1ull << 3 | 1ull << 24;
 // Bit = cascade index.
 __declspec(dllexport) volatile LONG overhaul_cascades = 7;
 __declspec(dllexport) volatile LONG overhaul_min_jobs = 32;
@@ -473,6 +487,10 @@ __declspec(dllexport) volatile LONG overhaul_value_copies = 1;
 __declspec(dllexport) volatile LONG overhaul_param_contexts = 1;
 __declspec(dllexport) volatile LONG overhaul_cb_copies = 1;
 __declspec(dllexport) volatile LONG overhaul_group_gather = 1;
+// 0: a ring clone keeps the largest size any map needed.
+__declspec(dllexport) volatile LONG overhaul_fit_clones = 1;
+// 0: every list discards buffers of its worker's clones instead of sharing one ring.
+__declspec(dllexport) volatile LONG overhaul_helper_ring = 1;
 // So a range's first group writes every parameter rather than inherit the previous range's; all but 0x01 (bones).
 __declspec(dllexport) volatile LONG overhaul_forced_flags = 0x1be;
 __declspec(dllexport) volatile LONG overhaul_force_bones = 0;
@@ -1640,29 +1658,74 @@ static ID3D11Buffer *create_clone_buffer(D3D11_BUFFER_DESC desc, uint32_t bytes)
     return buffer;
 }
 
+static FrameRing helper_ring = {.name = "overhaul: the helpers' ring", .bind_flags = D3D11_BIND_VERTEX_BUFFER, .min_size = 32 << 20, .max_size = 64 << 20};
+static void *ring_buffer_vtable[VERTEX_BUFFER_SLOTS];
+
+static BYTE __attribute__((thiscall)) map_ring_buffer(BYTE *buffer, BYTE *renderer, uint32_t offset, uint32_t bytes, uint32_t type, BYTE **mapped,
+                                                      uint32_t flags) {
+    (void)buffer, (void)renderer, (void)bytes, (void)type, (void)flags;
+    *mapped = helper_ring.mapped + offset;
+    return 1;
+}
+
+static BYTE __attribute__((thiscall)) unmap_ring_buffer(BYTE *buffer, BYTE *renderer) {
+    (void)buffer, (void)renderer;
+    return 1;
+}
+
+static void init_helper_ring(void) {
+    helper_ring.log_line = api->log_line;
+    memcpy(ring_buffer_vtable, engine + VERTEX_BUFFER_VTABLE_RVA, sizeof ring_buffer_vtable);
+    ring_buffer_vtable[MAP_SLOT] = map_ring_buffer;
+    ring_buffer_vtable[UNMAP_SLOT] = unmap_ring_buffer;
+}
+
+// The allocator then sees a buffer already in use this frame with room from here to the chunk's end.
+static BOOL take_ring_chunk(Clone *clone, uint32_t bytes) {
+    // Past its last byte, as the allocator discards when a map would end exactly at the end.
+    uint32_t size = max(bytes / RING_ALIGNMENT + 1, RING_CHUNK_BYTES / RING_ALIGNMENT) * RING_ALIGNMENT, start;
+    if (!frame_ring_take(&helper_ring, size, RING_ALIGNMENT, &start)) return FALSE;
+    BYTE *copy = clone->copy, *buffer_copy = copy + RING_HOLDER_SIZE;
+    *(void **)buffer_copy = ring_buffer_vtable;
+    *(ID3D11Buffer **)(buffer_copy + 0x18) = helper_ring.buffer;
+    *(uint32_t *)(copy + 0x14) = *(uint32_t *)(copy + 0x18) = *(uint32_t *)(buffer_copy + 0x8) = start + size;
+    *(uint32_t *)(copy + 0x1c) = start;
+    *(uint32_t *)(copy + 0x5c) = frame_counter();
+    return TRUE;
+}
+
 // A stamp unlike the frame counter makes the first map a DISCARD, as a deferred context requires.
 static void select_clone_buffer(Clone *clone) {
     BYTE *copy = clone->copy, *buffer_copy = copy + RING_HOLDER_SIZE;
-    *(uint32_t *)(copy + 0x14) = *(uint32_t *)(copy + 0x18) = *(uint32_t *)(buffer_copy + 0x8) = clone->bytes;
-    *(ID3D11Buffer **)(buffer_copy + 0x18) = clone->buffer;
+    *(void **)buffer_copy = engine + VERTEX_BUFFER_VTABLE_RVA;
+    *(uint32_t *)(copy + 0x14) = *(uint32_t *)(copy + 0x18) = *(uint32_t *)(buffer_copy + 0x8) = clone->smallest << clone->size;
+    *(ID3D11Buffer **)(buffer_copy + 0x18) = clone->buffers[clone->size];
     *(uint32_t *)(copy + 0x5c) = frame_counter() ^ 1;
 }
 
-static void grow_clone(Worker *worker, BYTE *holder, uint32_t bytes) {
-    for (int i = 0; i < worker->clone_count; i++) {
-        Clone *clone = &worker->clones[i];
-        if (clone->copy != holder) continue;
-        uint32_t size = clone->bytes;
-        while (size < bytes) size *= 2;
+// The driver keeps a copy of the whole buffer for each DISCARD, so each takes the smallest size its map fits in: one
+// large map (a view's imposters) must not make every later list's copies as large.
+static void fit_clone(Worker *worker, BYTE *holder, uint32_t bytes) {
+    Clone *clone = worker->clones, *end = clone + worker->clone_count;
+    while (clone < end && clone->copy != holder) clone++;
+    if (clone == end) return;
+    WorkCounts *counts = &worker->work[ab_mode()];
+    counts->clone_data += bytes;
+    // The allocator's own test for a NO_OVERWRITE map.
+    if (*(uint32_t *)(holder + 0x1c) + bytes < *(uint32_t *)(holder + 0x14) && *(uint32_t *)(holder + 0x5c) == frame_counter()) return;
+    if (take_ring_chunk(clone, bytes)) return;
+    int size = overhaul_fit_clones ? 0 : clone->size;
+    while (clone->smallest << size < bytes) size++;
+    counts->clone_copies++;
+    counts->clone_copy_bytes += clone->smallest << size;
+    if (!clone->buffers[size]) {
         D3D11_BUFFER_DESC desc;
-        ID3D11Buffer_GetDesc(clone->buffer, &desc);
-        ID3D11Buffer_Release(clone->buffer);
-        clone->buffer = create_clone_buffer(desc, size);
-        clone->bytes = size;
-        clone->grows++;
-        select_clone_buffer(clone);
-        return;
+        ID3D11Buffer_GetDesc(clone->buffers[0], &desc);
+        clone->buffers[size] = create_clone_buffer(desc, clone->smallest << size);
     }
+    clone->grows += size > clone->size;
+    clone->size = size;
+    select_clone_buffer(clone);
 }
 
 static BYTE *clone_holder(Worker *worker, BYTE *holder) {
@@ -1685,18 +1748,17 @@ static BYTE *clone_holder(Worker *worker, BYTE *holder) {
     }
     memcpy(copy, holder, RING_HOLDER_SIZE);
     memcpy(buffer_copy, buffer, VERTEX_BUFFER_SIZE);
-    *(void **)buffer_copy = engine + VERTEX_BUFFER_VTABLE_RVA;
     buffer_copy[0x1c] = 0;
     *(BYTE **)(copy + 0x10) = buffer_copy;
     *(uint32_t *)(copy + 0x1c) = 0;
     memset(copy + 0x44, 0, 0x54 - 0x44);
     copy[0x54] = 0;
     Clone *clone = &worker->clones[worker->clone_count++];
+    memset(clone, 0, sizeof *clone);
     clone->original = holder;
     clone->copy = copy;
-    clone->bytes = desc.ByteWidth < RING_CLONE_BYTES ? desc.ByteWidth : RING_CLONE_BYTES;
-    clone->buffer = create_clone_buffer(desc, clone->bytes);
-    clone->grows = 0;
+    clone->smallest = desc.ByteWidth < RING_CLONE_BYTES ? desc.ByteWidth : RING_CLONE_BYTES;
+    clone->buffers[0] = create_clone_buffer(desc, clone->smallest);
     select_clone_buffer(clone);
     return copy;
 }
@@ -2325,7 +2387,8 @@ static void release_worker_objects(void) {
         uploads->copies = NULL;
         uploads->copy_capacity = uploads->copy_count = 0;
         for (int c = 0; c < worker->clone_count; c++) {
-            ID3D11Buffer_Release(worker->clones[c].buffer);
+            for (int size = 0; size < CLONE_SIZES; size++)
+                if (worker->clones[c].buffers[size]) ID3D11Buffer_Release(worker->clones[c].buffers[size]);
             _aligned_free(worker->clones[c].copy);
         }
         worker->clone_count = 0;
@@ -2334,6 +2397,7 @@ static void release_worker_objects(void) {
 
 static void release_device_objects(void) {
     release_worker_objects();
+    frame_ring_release(&helper_ring);
     if (immediate_lock) IUnknown_Release((IUnknown *)immediate_lock);
     immediate_lock = NULL;
     protection_logged = FALSE;
@@ -2381,6 +2445,8 @@ static void wait_task(Worker *worker) {
 }
 
 static BYTE execute_lists(ViewSlot *slot, ID3D11DeviceContext *immediate) {
+    // Draws from a buffer still mapped are lost, without an error.
+    frame_ring_close(&helper_ring, immediate);
     BYTE result = 1;
     for (int k = 1; k < slot->range_count; k++) {
         Range *range = &slot->ranges[k];
@@ -2460,11 +2526,13 @@ static BYTE split_execute(BYTE *context, BYTE *renderer, BYTE *view, int64_t gro
         __asm__ volatile("fnstcw %0" : "=m"(x87));
         slot->x87 = x87;
         slot->remaining = range_count - 1;
+        if (overhaul_helper_ring) frame_ring_open(&helper_ring, immediate, frame_counter());
+        ranges_running = 1;
+        // A worker still waking from an earlier kick may start as soon as its slot is set.
         for (int k = 1; k < range_count; k++) {
             workers[k - 1]->range = &slot->ranges[k];
             workers[k - 1]->slot = slot;
         }
-        ranges_running = 1;
         wake_workers();
     }
     LONGLONG main_started = now_ticks();
@@ -2892,7 +2960,7 @@ static void __attribute__((thiscall)) prepare_queues_hook(BYTE *scene, BYTE *ren
 static BYTE *__attribute__((thiscall)) ring_allocate_hook(BYTE *holder, BYTE *span, BYTE *renderer, uint32_t bytes, uint32_t unused, uint32_t *offset,
                                                          uint32_t stride) {
     Worker *worker = current_worker();
-    if (worker && bytes > *(uint32_t *)(holder + 0x14)) grow_clone(worker, holder, bytes);
+    if (worker) fit_clone(worker, holder, bytes);
     return original_ring_allocate(holder, span, renderer, bytes, unused, offset, stride);
 }
 
@@ -2936,6 +3004,9 @@ static void overhaul_report(BOOL start) {
         for (int mode = 0; mode < 2; mode++) {
             total[mode].draws += workers[i]->work[mode].draws;
             total[mode].instances += workers[i]->work[mode].instances;
+            total[mode].clone_data += workers[i]->work[mode].clone_data;
+            total[mode].clone_copies += workers[i]->work[mode].clone_copies;
+            total[mode].clone_copy_bytes += workers[i]->work[mode].clone_copy_bytes;
         }
     for (int mode = 0; mode < 2; mode++) {
         double frames = total[mode].frames ? (double)total[mode].frames : 1;
@@ -2995,8 +3066,14 @@ static void overhaul_report(BOOL start) {
         restores += workers[i]->values.restores;
         for (int c = 0; c < workers[i]->clone_count; c++) grows += workers[i]->clones[c].grows;
     }
+    double on_frames = total[1].frames ? (double)total[1].frames : 1;
+    api->log_line("  overhaul: ring clones: %.2f MB of data in %.1f copies of %.2f MB in all a frame", total[1].clone_data / on_frames / 1048576,
+                  total[1].clone_copies / on_frames, total[1].clone_copy_bytes / on_frames / 1048576);
     leaks += main_values.leaks;
     unwrapped += main_values.unwrapped_touches;
+    api->log_line("  overhaul: the helpers' ring: %u MB, %.1f MB in the last frame, %.1f MB at most; %ld chunks missed, grown %ld times, shrunk %ld",
+                  helper_ring.size >> 20, helper_ring.frame_bytes / 1048576.0, helper_ring.peak_bytes / 1048576.0, helper_ring.missed_takes,
+                  helper_ring.grows, helper_ring.shrinks);
     api->log_line("  overhaul state: %d workers%s%s; %llu texture sets in copies, %llu ring clones grown, %llu draws on shared rings; writers: %llu in "
                   "library copies, %llu restores, %llu leaks, %llu unwrapped touches, %ld escaped touches",
                   worker_count, worker_error ? ": " : "", worker_error ? worker_error : "", texture_sets, grows, shared_holders, context_calls, restores, leaks,
@@ -3045,6 +3122,10 @@ __declspec(dllexport) const char *s2_module_main(const S2Api *s2) {
     if (*(BYTE **)(engine + INSTANCE_RING_VTABLE_RVA + RING_ALLOCATE_SLOT) != engine + RING_ALLOCATE_RVA ||
         *(BYTE **)(engine + GEOMETRY_RING_VTABLE_RVA + RING_ALLOCATE_SLOT) != engine + RING_ALLOCATE_RVA)
         return "the rings' allocate slot differs from the analysed build";
+    void **buffer_slots = (void **)(engine + VERTEX_BUFFER_VTABLE_RVA);
+    if (buffer_slots[MAP_SLOT] != engine + MAP_BUFFER_RVA || buffer_slots[UNMAP_SLOT] != engine + UNMAP_BUFFER_RVA)
+        return "the vertex buffer's map slots differ from the analysed build";
+    init_helper_ring();
     // The texture's stream-in kick is one call site; it is retargeted, since its 5 bytes end inside a rel32 jmp.
     BYTE *kick_call = engine + KICK_CALL_RVA, expected_call[5] = {0xe8}, wanted_call[5] = {0xe8};
     LONG expected_offset = (LONG)((engine + KICK_STREAM_RVA) - (kick_call + 5)), wanted_offset = (LONG)((BYTE *)(void *)kick_stream_hook - (kick_call + 5));
@@ -3117,6 +3198,8 @@ __declspec(dllexport) const char *s2_module_main(const S2Api *s2) {
     api->register_switch("paramcontexts", &overhaul_param_contexts, overhaul_report);
     api->register_switch("cbcopies", &overhaul_cb_copies, overhaul_report);
     api->register_switch("groupgather", &overhaul_group_gather, overhaul_report);
+    api->register_switch("fitclones", &overhaul_fit_clones, overhaul_report);
+    api->register_switch("helperring", &overhaul_helper_ring, overhaul_report);
     api->register_switch("prepare", &overhaul_prepare_split, overhaul_report);
     api->register_switch("earlyprepare", &overhaul_early_prepare, overhaul_report);
     api->register_switch("recordcascades", &overhaul_record_cascades, overhaul_report);

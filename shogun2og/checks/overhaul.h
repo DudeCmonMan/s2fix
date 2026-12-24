@@ -38,4 +38,10 @@ static const S2Check overhaul_checks[] = {
     {0x137dbed, 0x7, 0x56213c590a130a1aull, 0, "reference to the engine global"},
     {0x13c01ff, 0x7, 0x815e84b44321046dull, 0, "reference to the draw context global"},
     {0x1401ce0, 0x10, 0xf8cf4a29c21af1eeull, 1, "frame present (counts the frames)"},
+    {0x13fcdc0, 0x146, 0x7db45dfd6a482a24ull, 0, "ring map (when it discards)"},
+    {0x144f910, 0xed, 0xf6e902fe26c463a1ull, 0, "vertex buffer bind cache"},
+    {0x1482490, 0x60, 0x35806553e1068aa0ull, 0, "vertex buffer map"},
+    {0x14a2540, 0x1e, 0xf714d15a550c6b74ull, 0, "vertex buffer unmap"},
+    {0x1421c10, 0x17, 0xcdbaf20b445aa856ull, 0, "ring unmap (instances)"},
+    {0x14245a0, 0xd3, 0xea73cc547c4b572bull, 0, "ring map and unmap (geometry)"},
 };

@@ -317,6 +317,377 @@ static void borrowed_streams(void) {
     workers[0] = NULL;
 }
 
+typedef struct {
+    const ID3D11BufferVtbl *lpVtbl;
+    D3D11_BUFFER_DESC desc;
+    int references, list;
+    uint32_t end;
+} TestBuffer;
+
+static TestBuffer test_buffers[64];
+static int test_buffer_count, test_list, maps_without_discard, copies;
+static uint64_t copied_bytes;
+static uint32_t mapped_size, mapped_offset;
+static BOOL mapped_discard;
+static BYTE *mapped_data;
+static int unbalanced;
+static uint32_t largest_map;
+
+static ULONG STDMETHODCALLTYPE release_test_buffer(ID3D11Buffer *buffer) {
+    return --((TestBuffer *)buffer)->references;
+}
+
+static void STDMETHODCALLTYPE describe_test_buffer(ID3D11Buffer *buffer, D3D11_BUFFER_DESC *desc) {
+    *desc = ((TestBuffer *)buffer)->desc;
+}
+
+static const ID3D11BufferVtbl test_buffer_vtable = {.Release = release_test_buffer, .GetDesc = describe_test_buffer};
+
+static HRESULT STDMETHODCALLTYPE create_test_buffer(ID3D11Device *self, const D3D11_BUFFER_DESC *desc, const D3D11_SUBRESOURCE_DATA *data,
+                                                    ID3D11Buffer **buffer) {
+    (void)self, (void)data;
+    TestBuffer *made = &test_buffers[test_buffer_count++];
+    *made = (TestBuffer){.lpVtbl = &test_buffer_vtable, .desc = *desc, .references = 1};
+    *buffer = (ID3D11Buffer *)made;
+    return S_OK;
+}
+
+typedef BYTE(__attribute__((thiscall)) *UnmapFn)(BYTE *buffer, BYTE *renderer);
+typedef BYTE(__attribute__((thiscall)) *MapFn)(BYTE *buffer, BYTE *renderer, uint32_t offset, uint32_t bytes, uint32_t type, BYTE **mapped, uint32_t flags);
+
+// The engine's ring allocator (0x113fcdc0): NO_OVERWRITE while the map fits before the end in the same frame, else a DISCARD.
+static BYTE *__attribute__((thiscall)) test_ring_allocate(BYTE *holder, BYTE *span, BYTE *renderer, uint32_t bytes, uint32_t unused, uint32_t *offset,
+                                                          uint32_t stride) {
+    (void)renderer, (void)unused, (void)stride;
+    TestBuffer *buffer = *(TestBuffer **)(*(BYTE **)(holder + 0x10) + 0x18);
+    uint32_t *position = (uint32_t *)(holder + 0x1c), capacity = *(uint32_t *)(holder + 0x14);
+    mapped_discard = *position + bytes >= capacity || frame_counter() != *(uint32_t *)(holder + 0x5c);
+    *(uint32_t *)(holder + 0x5c) = frame_counter();
+    if (mapped_discard) {
+        *position = 0;
+        buffer->list = test_list;
+        copies++;
+        copied_bytes += buffer->desc.ByteWidth;
+    } else if (buffer->list != test_list || *position < buffer->end) maps_without_discard++;
+    mapped_size = bytes <= capacity ? buffer->desc.ByteWidth : 0;
+    BYTE *buffer_copy = *(BYTE **)(holder + 0x10);
+    void **buffer_vtable = *(void ***)buffer_copy;
+    mapped_data = NULL;
+    if (buffer_vtable == ring_buffer_vtable) {
+        ((MapFn)buffer_vtable[MAP_SLOT])(buffer_copy, renderer, *position, bytes, mapped_discard ? 4 : 5, &mapped_data, 0);
+        BYTE *stack_before, *stack_after;
+        __asm__ volatile("mov %%esp, %0" : "=m"(stack_before));
+        ((UnmapFn)buffer_vtable[UNMAP_SLOT])(buffer_copy, renderer);
+        __asm__ volatile("mov %%esp, %0" : "=m"(stack_after));
+        unbalanced += stack_before != stack_after;
+    }
+    *offset = mapped_offset = *position;
+    buffer->end = *position + bytes;
+    *position = (buffer->end + 31) & ~31u;
+    return span;
+}
+
+static void map_ring(BYTE *holder, uint32_t bytes) {
+    BYTE span[12];
+    uint32_t offset;
+    ring_allocate_hook(holder, span, NULL, bytes, 0, &offset, 64);
+}
+
+static void STDMETHODCALLTYPE set_targets(ID3D11DeviceContext *self, UINT count, ID3D11RenderTargetView *const *targets, ID3D11DepthStencilView *depth) {
+    (void)self, (void)count, (void)targets, (void)depth;
+}
+
+static void STDMETHODCALLTYPE set_viewports(ID3D11DeviceContext *self, UINT count, const D3D11_VIEWPORT *viewports) {
+    (void)self, (void)count, (void)viewports;
+}
+
+static void STDMETHODCALLTYPE set_scissors(ID3D11DeviceContext *self, UINT count, const D3D11_RECT *scissors) {
+    (void)self, (void)count, (void)scissors;
+}
+
+static ULONG STDMETHODCALLTYPE release_list_context(ID3D11DeviceContext *self) {
+    (void)self;
+    return 0;
+}
+
+static ID3D11DeviceContextVtbl list_vtable = {.Release = release_list_context,
+                                              .OMSetRenderTargets = set_targets,
+                                              .RSSetViewports = set_viewports,
+                                              .RSSetScissorRects = set_scissors};
+static ID3D11DeviceContext list_context = {&list_vtable};
+
+static void next_list(Worker *worker) {
+    static ViewSlot slot;
+    test_list++;
+    worker->context = &list_context;
+    begin_command_list(worker, &slot);
+}
+
+static BYTE *test_ring(uint32_t vtable_rva, uint32_t bytes) {
+    BYTE *ring = calloc(1, RING_HOLDER_SIZE), *buffer = calloc(1, VERTEX_BUFFER_SIZE);
+    D3D11_BUFFER_DESC desc = {.ByteWidth = bytes, .Usage = D3D11_USAGE_DYNAMIC};
+    create_test_buffer(NULL, &desc, NULL, (ID3D11Buffer **)(buffer + 0x18));
+    *(BYTE **)ring = engine + vtable_rva;
+    *(BYTE **)(ring + 0x10) = buffer;
+    *(uint32_t *)(ring + 0x14) = bytes;
+    return ring;
+}
+
+// The same maps for either switch: many small, a few large, over many lists.
+static uint64_t random_lists(Worker *worker, BYTE *copy) {
+    copied_bytes = 0;
+    uint32_t random = 1;
+    for (int list = 0; list < 2000; list++) {
+        next_list(worker);
+        if (list % 12 == 0) ++*(uint32_t *)(engine_object + FRAME_COUNTER_OFFSET), next_list(worker);
+        for (int map = 0; map < 40; map++) {
+            random = random * 1664525 + 1013904223;
+            BOOL large = random >> 24 < 2;
+            random = random * 1664525 + 1013904223;
+            uint32_t bytes = 1 + (random >> 8) % (large ? 3 << 20 : 32 << 10);
+            largest_map = max(largest_map, bytes);
+            map_ring(copy, bytes);
+            if (mapped_size < mapped_offset + bytes) maps_without_discard++;
+        }
+    }
+    return copied_bytes;
+}
+
+// The driver keeps whole copies of a mapped buffer, so a ring clone must be large only for the maps that need it.
+static void fitted_clones(void) {
+    running = "ring clones that fit their maps";
+    static ID3D11DeviceVtbl device_vtable = {.CreateBuffer = create_test_buffer};
+    static ID3D11Device test_device = {&device_vtable};
+    device = &test_device;
+    original_ring_allocate = test_ring_allocate;
+    Worker *worker = calloc(1, sizeof *worker);
+    worker->thread_id = GetCurrentThreadId();
+    workers[0] = worker;
+    worker_count = 1;
+    ranges_running = 1;
+    const uint32_t kb = 1024;
+    BYTE *geometry = test_ring(GEOMETRY_RING_VTABLE_RVA, 5760 * kb), *tiny = test_ring(GEOMETRY_RING_VTABLE_RVA, 40 * kb);
+    BYTE *copy = clone_holder(worker, geometry), *tiny_copy = clone_holder(worker, tiny);
+    check(worker->clone_count == 2 && clone_holder(worker, geometry) == copy, "a ring has one clone");
+
+    next_list(worker);
+    map_ring(copy, 10 * kb);
+    check(mapped_discard && mapped_size == 256 * kb, "a list's first map discards a small buffer");
+    map_ring(copy, 392 * kb);
+    check(mapped_discard && mapped_size == 512 * kb && !mapped_offset, "a map that doesn't fit takes the next size that does");
+    map_ring(copy, 100 * kb);
+    check(!mapped_discard && mapped_size == 512 * kb && mapped_offset == 392 * kb, "a small map after it uses the rest of that buffer");
+    map_ring(copy, 100 * kb);
+    check(mapped_discard && mapped_size == 256 * kb, "and the next that must discard takes a small one again");
+    map_ring(copy, 1500 * kb);
+    check(mapped_discard && mapped_size == 2048 * kb, "sizes in between are skipped");
+    next_list(worker);
+    map_ring(copy, 256 * kb);
+    check(mapped_discard && mapped_size == 256 * kb && !mapped_offset, "the next list starts small, and a map may fill the whole buffer");
+    int made = test_buffer_count;
+    map_ring(copy, 1500 * kb);
+    check(mapped_size == 2048 * kb && test_buffer_count == made, "each size is made once");
+    map_ring(tiny_copy, 10 * kb);
+    check(mapped_discard && mapped_size == 40 * kb, "a clone is never larger than its ring needs");
+
+    map_ring(geometry, 10 * kb);
+    check(mapped_size == 5760 * kb && *(uint32_t *)(geometry + 0x14) == 5760 * kb, "a ring that isn't a clone keeps its buffer");
+
+    maps_without_discard = 0;
+    uint64_t fitted = random_lists(worker, copy);
+    check(largest_map > 2048 * kb && !maps_without_discard, "every map fits, and none reuses a buffer its list hasn't discarded");
+    WorkCounts *counts = &worker->work[ab_mode()];
+    copies = 0, copied_bytes = 0, counts->clone_copies = counts->clone_copy_bytes = 0;
+    next_list(worker);
+    for (int i = 0; i < 100; i++) map_ring(copy, 20 * kb + i * 7 * kb);
+    check(counts->clone_copies == (uint64_t)copies && counts->clone_copy_bytes == copied_bytes, "the report's copies are the allocator's discards");
+
+    overhaul_fit_clones = 0;
+    next_list(worker);
+    map_ring(copy, 1500 * kb);
+    next_list(worker);
+    map_ring(copy, 10 * kb);
+    check(mapped_discard && mapped_size == 2048 * kb, "switched off, a clone stays as large as its largest map");
+    maps_without_discard = 0;
+    uint64_t grown = random_lists(worker, copy);
+    check(!maps_without_discard && fitted < grown, "and the same maps then copy more memory");
+    printf("  the same maps: %.1f MB of copies fitted, %.1f MB grown\n", fitted / 1048576.0, grown / 1048576.0);
+    overhaul_fit_clones = 1;
+
+    release_worker_objects();
+    int held = 0;
+    for (int i = 0; i < test_buffer_count; i++) held += test_buffers[i].references;
+    check(held == 2 && !worker->clone_count, "releasing the clones releases every size once, and not the engine's buffers");
+    ranges_running = 0;
+    worker_count = 0;
+    workers[0] = NULL;
+    device = NULL;
+}
+
+static ID3D11DeviceVtbl ring_device_vtable;
+static ID3D11Device ring_device = {&ring_device_vtable};
+static BYTE *ring_memory;
+static BOOL ring_mapped, gpu_done;
+static int bad_maps;
+
+static ULONG STDMETHODCALLTYPE release_device(ID3D11Device *self) {
+    (void)self;
+    return 1;
+}
+
+static ULONG STDMETHODCALLTYPE release_query(ID3D11Query *self) {
+    (void)self;
+    return 0;
+}
+
+static HRESULT STDMETHODCALLTYPE create_query(ID3D11Device *self, const D3D11_QUERY_DESC *desc, ID3D11Query **query) {
+    static ID3D11QueryVtbl query_vtable = {.Release = release_query};
+    static ID3D11Query event = {&query_vtable};
+    (void)self, (void)desc;
+    *query = &event;
+    return S_OK;
+}
+
+static void STDMETHODCALLTYPE get_device(ID3D11DeviceContext *self, ID3D11Device **out) {
+    (void)self;
+    *out = &ring_device;
+}
+
+static HRESULT STDMETHODCALLTYPE map_test_ring(ID3D11DeviceContext *self, ID3D11Resource *resource, UINT subresource, D3D11_MAP type, UINT flags,
+                                               D3D11_MAPPED_SUBRESOURCE *mapped) {
+    (void)self, (void)subresource, (void)flags;
+    bad_maps += type != D3D11_MAP_WRITE_NO_OVERWRITE || ring_mapped || (ID3D11Buffer *)resource != helper_ring.buffer;
+    ring_mapped = TRUE;
+    mapped->pData = ring_memory;
+    return S_OK;
+}
+
+static void STDMETHODCALLTYPE unmap_test_ring(ID3D11DeviceContext *self, ID3D11Resource *resource, UINT subresource) {
+    (void)self, (void)resource, (void)subresource;
+    ring_mapped = FALSE;
+}
+
+static HRESULT STDMETHODCALLTYPE query_done(ID3D11DeviceContext *self, ID3D11Asynchronous *query, void *data, UINT size, UINT flags) {
+    (void)self, (void)query, (void)data, (void)size, (void)flags;
+    return gpu_done ? S_OK : S_FALSE;
+}
+
+static void STDMETHODCALLTYPE end_query(ID3D11DeviceContext *self, ID3D11Asynchronous *query) {
+    (void)self, (void)query;
+}
+
+static int lists_run, run_while_mapped;
+
+static void STDMETHODCALLTYPE execute_list(ID3D11DeviceContext *self, ID3D11CommandList *list, BOOL restore) {
+    (void)self, (void)list, (void)restore;
+    lists_run++;
+    run_while_mapped += ring_mapped;
+}
+
+static ULONG STDMETHODCALLTYPE release_list(ID3D11CommandList *self) {
+    (void)self;
+    return 0;
+}
+
+typedef struct {
+    uint32_t offset, bytes;
+} RingPart;
+
+// Lists of several workers share the ring: each map has its own part until the lists run, and without room it goes to
+// the worker's own buffers, discarded first.
+static void shared_ring(void) {
+    running = "the helpers' ring";
+    enum { WORKERS = 3, MAPS = 60 };
+    static ID3D11DeviceContextVtbl immediate_vtable = {
+        .GetDevice = get_device, .Map = map_test_ring, .Unmap = unmap_test_ring, .GetData = query_done, .End = end_query, .ExecuteCommandList = execute_list};
+    static ID3D11CommandListVtbl command_list_vtable = {.Release = release_list};
+    static ID3D11CommandList command_list = {&command_list_vtable};
+    static ViewSlot finished;
+    static ID3D11DeviceContext immediate = {&immediate_vtable};
+    ring_device_vtable = (ID3D11DeviceVtbl){.CreateBuffer = create_test_buffer, .CreateQuery = create_query, .Release = release_device};
+    test_buffer_count = 0;
+    device = &ring_device;
+    original_ring_allocate = test_ring_allocate;
+    VirtualAlloc(engine + VERTEX_BUFFER_VTABLE_RVA, sizeof ring_buffer_vtable, MEM_COMMIT, PAGE_READWRITE);
+    init_helper_ring();
+    ring_memory = VirtualAlloc(NULL, helper_ring.max_size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+    BYTE *ring = test_ring(INSTANCE_RING_VTABLE_RVA, 5 << 20), *holders[WORKERS];
+    Worker *own[WORKERS];
+    ranges_running = 1;
+    worker_count = 1;
+    for (int w = 0; w < WORKERS; w++) {
+        own[w] = calloc(1, sizeof **own);
+        own[w]->thread_id = GetCurrentThreadId();
+        holders[w] = clone_holder(own[w], ring);
+    }
+    uint32_t random = 7, in_ring = 0, in_clones = 0, wrong = 0, outside = 0;
+    maps_without_discard = 0;
+    for (int view = 0; view < 2000; view++) {
+        if (view % 5 == 0) ++*(uint32_t *)(engine_object + FRAME_COUNTER_OFFSET);
+        gpu_done = view % 700 < 500;
+        frame_ring_open(&helper_ring, &immediate, frame_counter());
+        for (int w = 0; w < WORKERS; w++) {
+            workers[0] = own[w];
+            next_list(own[w]);
+        }
+        RingPart parts[MAPS];
+        int count = 0;
+        for (int map = 0; map < MAPS; map++) {
+            random = random * 1664525 + 1013904223;
+            int w = (random >> 16) % WORKERS;
+            random = random * 1664525 + 1013904223;
+            uint32_t bytes = 1 + (random >> 8) % (map % 20 ? 24 << 10 : 200 << 10);
+            // A chunk's exact size, which the allocator's strict test must still accept.
+            if (map % 13 == 0) bytes = RING_CHUNK_BYTES;
+            workers[0] = own[w];
+            int undiscarded = maps_without_discard;
+            map_ring(holders[w], bytes);
+            if (!mapped_data) {
+                in_clones++;
+                continue;
+            }
+            maps_without_discard = undiscarded;
+            in_ring++;
+            BYTE *buffer_copy = *(BYTE **)(holders[w] + 0x10);
+            outside += *(ID3D11Buffer **)(buffer_copy + 0x18) != helper_ring.buffer || mapped_data != ring_memory + mapped_offset || mapped_discard ||
+                       mapped_offset + bytes > helper_ring.size;
+            memset(mapped_data, count, bytes);
+            parts[count++] = (RingPart){mapped_offset, bytes};
+        }
+        for (int i = 0; i < count; i++)
+            for (uint32_t at = 0; at < parts[i].bytes; at++) wrong += ring_memory[parts[i].offset + at] != i;
+        finished.range_count = 2;
+        finished.ranges[1] = (Range){.list = &command_list};
+        execute_lists(&finished, &immediate);
+    }
+    check(in_ring > 10000 && !wrong && !outside, "each map in the ring keeps its own part until the lists run");
+    check(!bad_maps && lists_run == 2000 && !run_while_mapped, "the ring is mapped NO_OVERWRITE only, and not while the lists run");
+    check(!unbalanced, "its unmap keeps the stack as the engine's does");
+    check(in_clones > 1000 && !maps_without_discard, "without room, a list discards its worker's own buffer first");
+    printf("  %u maps in the ring, %u in the workers' own buffers; grown %ld times\n", in_ring, in_clones, helper_ring.grows);
+
+    int undiscarded = maps_without_discard;
+    workers[0] = own[0];
+    gpu_done = TRUE;
+    ++*(uint32_t *)(engine_object + FRAME_COUNTER_OFFSET);
+    frame_ring_open(&helper_ring, &immediate, frame_counter());
+    next_list(own[0]);
+    map_ring(holders[0], 1000);
+    BOOL shared = mapped_data != NULL;
+    frame_ring_close(&helper_ring, &immediate);
+    maps_without_discard = undiscarded;
+    next_list(own[0]);
+    map_ring(holders[0], 1000);
+    check(shared && !mapped_data && mapped_discard && !mapped_offset && mapped_size == RING_CLONE_BYTES && !maps_without_discard,
+          "with the ring closed, the next list uses its worker's own buffer from the start");
+
+    release_device_objects();
+    check(!helper_ring.buffer && !helper_ring.size, "a rebuild releases the ring");
+    workers[0] = NULL;
+    worker_count = 0;
+    ranges_running = 0;
+}
+
 static int counted_resets;
 
 static void __attribute__((thiscall)) counted_reset(BYTE *context) {
@@ -402,6 +773,8 @@ int main(int argc, char **argv) {
     if (!only || only == 4) borrowed_streams();
     if (!only || only == 5) record_ahead_thread();
     if (!only || only == 6) early_prepare_and_overlap();
+    if (!only || only == 7) fitted_clones();
+    if (!only || only == 8) shared_ring();
     printf("test_overhaul: %d checks, %d failures\n", checks, failures);
     return failures != 0;
 }
