@@ -230,29 +230,83 @@
 #define CLOTH_MESH_VERTICES 0x8c
 #define CLOTH_VERTEX_COUNT_SLOT (0x38 / 4)
 #define CLOTH_VERTEX 0x20
-#define CLOTH_VERTEX_WIDE 0x2c
 #define CLOTH_POSITION_BYTES 12
 #define ELEMENT_FLOAT3 2
-#define CLOTH_BITS 10
+#define CLOTH_BITS 12
 #define CLOTH_SLOTS (1 << CLOTH_BITS)
-// Projectiles: rigid models (RIGID_MESH_V2, rigidstandard.hlsl, as RIGID_STANDARD's meshes) whose instance data
-// (0x40: world, mesh_data) the rigid scene node's list hands out; the projectile display draws each through it.
+// Sails and their symbols: vertices of 0x28 and 0x34 bytes, position first, in their ship's space.
+#define SAIL_SHADER_CALL_RVA 0x13ac7f4
+#define SAIL_SHADER_CTOR_RVA 0x13a7d50
+#define SAIL_SYMBOL_SHADER_CALL_RVA 0x13ac800
+#define SAIL_SYMBOL_SHADER_CTOR_RVA 0x13a8230
+#define SAIL_SHADER_FORMAT 0x178
+#define SAIL_STRIDE_RVA 0x14ea4e6
+#define SAIL_SYMBOL_STRIDE_RVA 0x14ea5d6
+#define SAIL_ADD_SLOT_RVA 0x176c184
+#define SAIL_SYMBOL_ADD_SLOT_RVA 0x176c188
+#define SAIL_GATHER_SLOT_RVA 0x176bccc
+#define SAIL_SYMBOL_GATHER_SLOT_RVA 0x176bdb8
+#define SAIL_MESH_COUNT 0x254
+#define SAIL_SYMBOL_MESH_COUNT 0x260
+#define SAIL_MESH_VERTICES 0x74
+#define SAIL_SYMBOL_MESH_VERTICES 0x78
+#define SAIL_VERTEX 0x28
+#define SAIL_SYMBOL_VERTEX 0x34
+// Rigid models (projectiles, traders, trains, guns, ships): their instance data (0x40: world, mesh_data) comes from the
+// rigid scene node's list. One builder makes the vertex format of every shader in rigidstandard.hlsl's family but one.
 #define RIGID_LEGACY_SHADER_CALL_RVA 0x13ac342
 #define RIGID_LEGACY_SHADER_CTOR_RVA 0x13a5c90
-#define RIGID_STANDARD_SHADER_CALL_RVA 0x13ac4b7
-#define RIGID_STANDARD_SHADER_CTOR_RVA 0x13a6bf0
+#define RIGID_FORMAT_RVA 0x13d57a0
 #define RIGID_SHADER_FORMAT 0x178
 #define RIGID_GATHERER_VTABLE_IMMEDIATE_RVA 0x14ad8cf
 #define RIGID_BASE_GATHERER_VTABLE_IMMEDIATE_RVA 0x14adb29
-#define RIGID_MESH_VTABLE_RVA 0x176a304
-#define RIGID_STANDARD_MESH_VTABLE_RVA 0x176a17c
-#define GATHERER_MESH 0x4
+#define RIGID_SIMPLE_GATHERER_VTABLE_IMMEDIATE_RVA 0x14f51f8
 #define RIGID_INSTANCE_BYTES 0x40
 #define RIGID_APPEND_SLOT_RVA 0x176aa28
+#define RIGID_DRAW_SLOT (0x78 / 4)
+#define RIGID_BATCH_SLOT_RVA 0x176aae4
+#define BATCH_GUN_WORLD_CALL_RVA 0x2b3a34
 #define PROJECTILE_DRAW_CALL_RVA 0x2b908a
 #define PROJECTILE_DRAW_RVA 0x2b9120
-#define PROJECTILE_BITS 12
-#define PROJECTILE_SLOTS (1 << PROJECTILE_BITS)
+// The campaign map's traders: each is a ship, or a villager and most often a cart.
+#define TRADER_SHIP_CALL_RVA 0x898806
+#define TRADER_VILLAGER_CALL_RVA 0x8988fa
+#define TRADER_CART_CALL_RVA 0x898947
+#define TRADER_DRAW_RVA 0x8a16e0
+#define CARRIAGE_FAR_CALL_RVA 0xb81549
+#define CARRIAGE_CALL_RVA 0xb8174c
+#define CARRIAGE_DRAW_RVA 0xb80b20
+#define SHELL_CALL_RVA 0xb77970
+#define SHELL_DRAW_RVA 0xb7b0e0
+#define BUILDING_DRAW_RVA 0x8e08d0
+#define BUILDING_CACHED_DRAW_RVA 0x8dfb53
+#define NO_MODEL_RVA 0x17a98f0
+#define BUILDING_STILL_MODEL 0x0
+#define SIEGE_GUN_DRAW_RVA 0x88d99c
+#define LEAVING_CHARACTER_CALL_RVA 0xb7783a
+#define LEAVING_CHARACTER_DRAW_RVA 0x898a30
+#define WRECKS_DRAW_CALL_RVA 0x2b6e88
+#define WRECKS_DRAW_RVA 0x2d1270
+#define WRECK_MATRIX_CALL_RVA 0x2d1716
+#define WRECK_MATRIX_RVA 0x3428a0
+#define TORPEDOES_DRAW_CALL_RVA 0x2b6e8f
+#define TORPEDOES_DRAW_RVA 0x2c4730
+#define TORPEDO_MATRIX_CALL_RVA 0x2c4cef
+#define TORPEDO_MATRIX_RVA 0x3422e0
+#define BROKEN_PART_CALL_RVA 0x2b7c9c
+#define BROKEN_PART_DRAW_RVA 0x2c7520
+#define PLANK_CALL_RVA 0x2afe21
+#define PLANK_DRAW_RVA 0x2b7ce0
+#define HOOK_CALL_RVA 0x4e1ead
+#define HOOK_DRAW_RVA 0x4e5810
+// A ship: its hull's matrix, then its crew's props' and sails' own.
+#define SHIP_CALL_RVA 0x2d24c6
+#define SHIP_DRAW_RVA 0x2c4d50
+#define SHIP_MATRIX_CALL_RVA 0x2c4e04
+#define SHIP_CREW_MATRIX_CALL_RVA 0x2cb451
+#define QUATERNION_MATRIX_RVA 0x1341c60
+#define MODEL_BITS 15
+#define MODEL_SLOTS (1 << MODEL_BITS)
 #define POSE_APPEND_RVA 0x14d9900
 #define RIGID_APPEND_CALL_RVA 0x14b9b83
 #define SKINNED_APPEND_CALL_RVA 0x14b9cc2
@@ -382,12 +436,27 @@ typedef void(__attribute__((thiscall)) *BannerSubmitFn)(BYTE *mesh, DWORD lod, c
 typedef DWORD(__attribute__((thiscall)) *ListAppendFn)(BYTE *list, BYTE *record, DWORD parallel);
 typedef void(__attribute__((thiscall)) *ClothAddFn)(BYTE *node, DWORD index, const BYTE *vertices, DWORD count, void *pair);
 typedef void(__attribute__((thiscall)) *ClothGatherFn)(BYTE *mesh, InstanceSpan *mapped);
+typedef void(__attribute__((thiscall)) *SailAddFn)(BYTE *node, DWORD index, DWORD handle, const float *world, const BYTE *vertices, DWORD count, void *pair);
 typedef DWORD(__attribute__((thiscall)) *VertexCountFn)(BYTE *mesh);
 typedef void(__attribute__((thiscall)) *ListPushFn)(BYTE *self, EngineWString *list);
 typedef void(__attribute__((thiscall)) *EngineFn)(BYTE *engine_object);
 typedef BYTE *(__attribute__((thiscall)) *SceneViewFn)(BYTE *scene);
 typedef void(__attribute__((thiscall)) *ResolveFn)(BYTE *view);
+typedef void(__attribute__((thiscall)) *RigidFormatFn)(BYTE *shader);
+typedef void(__attribute__((thiscall)) *RigidDrawFn)(BYTE *node, DWORD model, const float *world, BYTE *cull, BYTE *pose, BYTE *values, DWORD parallel);
+typedef void(__attribute__((thiscall)) *RigidBatchFn)(BYTE *node, DWORD count, const DWORD *models, const DWORD *worlds, BYTE *pose, const DWORD (*states)[2]);
 typedef void(__attribute__((thiscall)) *ProjectileDrawFn)(BYTE *view, DWORD model);
+typedef void(__attribute__((thiscall)) *CarriageDrawFn)(BYTE *system, DWORD model, const float *world, BYTE *cull, BYTE *values);
+typedef void(__attribute__((thiscall)) *ShellDrawFn)(BYTE *display, BYTE *system, DWORD *shell, float time);
+typedef void(__attribute__((thiscall)) *BuildingDrawFn)(BYTE *display, BYTE *building, BYTE *system, BYTE *effects, BYTE *cull);
+typedef BYTE(__attribute__((thiscall)) *LeavingCharacterFn)(BYTE *character, DWORD a1);
+typedef void(__attribute__((thiscall)) *DisplayDrawFn)(BYTE *display);
+typedef float *(__attribute__((thiscall)) *WreckMatrixFn)(BYTE *wreck, float *out);
+typedef float *(__attribute__((thiscall)) *TorpedoMatrixFn)(BYTE *torpedo, float *out, float time);
+typedef void(__attribute__((thiscall)) *BrokenPartDrawFn)(BYTE *display, BYTE *part, DWORD parallel);
+typedef void(__attribute__((thiscall)) *ShipDrawFn)(BYTE *display, BYTE *ship, DWORD a2, DWORD parallel);
+typedef float *(__attribute__((thiscall)) *QuaternionMatrixFn)(float *out, const float *quaternion, const float *position);
+typedef BYTE(__attribute__((thiscall)) *TraderDrawFn)(BYTE *display, BYTE *model, float size, float distance, float time, BYTE *segment, BYTE *shroud);
 typedef void *(__attribute__((thiscall)) *InstanceDataFn)(BYTE *list, DWORD id);
 typedef void(__attribute__((thiscall)) *DrawTrackerFn)(BYTE *display, BYTE *tracker, BYTE *state, DWORD a3, DWORD a4, DWORD a5, DWORD a6);
 typedef void(__attribute__((thiscall)) *CampaignDrawFn)(BYTE *object, DWORD a1, DWORD a2, DWORD a3, DWORD a4, DWORD a5);
@@ -415,13 +484,19 @@ typedef struct {
     DWORD occurrence;
     float world[12], previous[12];
 } Banner;
-// A projectile part this frame: keyed by its display object and order there (for the next frame), and by its list and
-// index there (for this frame's gather).
+// A rigid model's part this frame: keyed for the next one by the object that draws it, its mesh, and how many came before
+// with both; for this frame's gather by its world, as the engine merges and reorders the lists.
 typedef struct {
-    BYTE *view, *list;
-    DWORD occurrence, index;
+    BYTE *object;
+    DWORD mesh, occurrence;
     float world[12], previous[12];
-} Projectile;
+} ModelPart;
+// The ship this thread draws, and what its latest matrix did since last frame.
+typedef struct {
+    BYTE *ship;
+    BOOL moved;
+    float turn[9], now[3], last[3];
+} ShipMotion;
 typedef struct {
     BYTE *volatile soldier_keys[SOLDIER_SLOTS];
     Soldier soldiers[SOLDIER_SLOTS];
@@ -438,18 +513,18 @@ typedef struct {
     float *cloth_positions;
     DWORD cloth_used, cloth_capacity;
     BOOL cloth_touched;
-    Projectile projectiles[PROJECTILE_SLOTS / 2];
-    WORD by_view[PROJECTILE_SLOTS], by_index[PROJECTILE_SLOTS];
-    DWORD projectile_count;
+    ModelPart model_parts[MODEL_SLOTS / 2];
+    WORD by_object[MODEL_SLOTS], by_world[MODEL_SLOTS];
+    volatile LONG model_part_count;
     PartWorld worlds[];
 } History;
 typedef struct {
     BOOL active;
     BYTE *tracker;
     Soldier *soldier;
-    LONG soldiers, batched, parts, parts_previous, imposters, imposters_previous;
-    BYTE *banner_layers, *banner_mesh, *projectile_view;
-    DWORD projectile_parts;
+    LONG soldiers, batched, parts, parts_previous, imposters, imposters_previous, model_parts, model_parts_previous;
+    BYTE *banner_layers, *banner_mesh, *model;
+    ShipMotion ship;
 } TrackerContext;
 typedef struct {
     float moved[3];
@@ -479,8 +554,24 @@ static const BYTE imposter_add_prologue[] = {0x56, 0x8b, 0x74, 0x24, 0x0c, 0x57}
 static const BYTE imposter_writer_prologue[] = {0x83, 0xec, 0x4c, 0x8b, 0xc1};
 static const BYTE banner_shader_call[] = {0xe8, 0x94, 0xab, 0xff, 0xff}, banner_wind_shader_call[] = {0xe8, 0x3d, 0xab, 0xff, 0xff};
 static const BYTE cloth_shader_call[] = {0xe8, 0x26, 0x99, 0xfe, 0xff};
-static const BYTE rigid_legacy_shader_call[] = {0xe8, 0x49, 0x99, 0xff, 0xff}, rigid_standard_shader_call[] = {0xe8, 0x34, 0xa7, 0xff, 0xff};
+static const BYTE rigid_legacy_shader_call[] = {0xe8, 0x49, 0x99, 0xff, 0xff};
 static const BYTE projectile_draw_call[] = {0xe8, 0x91, 0x00, 0x00, 0x00};
+static const BYTE trader_ship_call[] = {0xe8, 0xd5, 0x8e, 0x00, 0x00}, trader_villager_call[] = {0xe8, 0xe1, 0x8d, 0x00, 0x00},
+                  trader_cart_call[] = {0xe8, 0x94, 0x8d, 0x00, 0x00};
+static const BYTE carriage_far_call[] = {0xe8, 0xd2, 0xf5, 0xff, 0xff}, carriage_call[] = {0xe8, 0xcf, 0xf3, 0xff, 0xff};
+static const BYTE shell_call[] = {0xe8, 0x6b, 0x37, 0x00, 0x00}, leaving_character_call[] = {0xe8, 0xf1, 0x11, 0xd2, 0xff};
+static const BYTE batch_gun_world_call[] = {0xe8, 0x97, 0x7b, 0x25, 0x00};
+static const BYTE rigid_format_prologue[] = {0x56, 0x8b, 0xf1, 0x6a, 0x06}, building_draw_prologue[] = {0x83, 0xec, 0x48, 0x53, 0x55};
+static const BYTE building_cached_draw[] = {0x8b, 0xd4, 0x89, 0x02, 0xff, 0xd6, 0x83, 0x7d, 0x0c, 0x00};
+static const BYTE wrecks_draw_call[] = {0xe8, 0xe3, 0xa3, 0x01, 0x00}, wreck_matrix_call[] = {0xe8, 0x85, 0x11, 0x07, 0x00};
+static const BYTE torpedoes_draw_call[] = {0xe8, 0x9c, 0xd8, 0x00, 0x00}, torpedo_matrix_call[] = {0xe8, 0xec, 0xd5, 0x07, 0x00};
+static const BYTE broken_part_call[] = {0xe8, 0x7f, 0xf8, 0x00, 0x00}, plank_call[] = {0xe8, 0xba, 0x7e, 0x00, 0x00}, hook_call[] = {0xe8, 0x5e, 0x39, 0x00, 0x00};
+static const BYTE ship_call[] = {0xe8, 0x85, 0x28, 0xff, 0xff}, ship_matrix_call[] = {0xe8, 0x57, 0xce, 0x07, 0x01},
+                  ship_crew_matrix_call[] = {0xe8, 0x0a, 0x68, 0x07, 0x01};
+static const BYTE sail_shader_call[] = {0xe8, 0x57, 0xb5, 0xff, 0xff}, sail_symbol_shader_call[] = {0xe8, 0x2b, 0xba, 0xff, 0xff};
+static const BYTE sail_stride[] = {0x28, 0x00, 0x00, 0x00}, sail_stride_wide[] = {0x34, 0x00, 0x00, 0x00};
+static const BYTE sail_symbol_stride[] = {0x34, 0x00, 0x00, 0x00}, sail_symbol_stride_wide[] = {0x40, 0x00, 0x00, 0x00};
+static const BYTE siege_gun_draw[] = {0x8b, 0x40, 0x04, 0x89, 0x02, 0xff, 0xd6};
 static const BYTE rain_shader_call[] = {0xe8, 0x43, 0xfc, 0x00, 0x00}, snow_shader_call[] = {0xe8, 0x9a, 0xf1, 0x00, 0x00};
 static const BYTE aa_list_call[] = {0xe8, 0x13, 0xa8, 0xca, 0xff}, start_clamp_call[] = {0xe8, 0xb8, 0x80, 0xff, 0xff};
 static const BYTE save_aa_call[] = {0xff, 0x90, 0xec, 0x00, 0x00, 0x00};
@@ -531,8 +622,8 @@ enum {
     FSR_CLOTHS_PREVIOUS,
     FSR_AFTER_EFFECTS,
     FSR_REACTIVE,
-    FSR_PROJECTILES,
-    FSR_PROJECTILES_PREVIOUS,
+    FSR_MODEL_PARTS,
+    FSR_MODEL_PARTS_PREVIOUS,
     FSR_UNIT_ROWS,
     FSR_UNIT_ROWS_PREVIOUS,
     FSR_COUNTS
@@ -611,10 +702,14 @@ static ListAppendFn original_banner_append;
 static SRWLOCK banner_lock = SRWLOCK_INIT;
 static ClothAddFn original_cloth_add;
 static void *rigid_gatherer_vtable[GATHERER_VTABLE_ENTRIES];
-static void *original_rigid_gatherer_vtable, *original_rigid_base_gatherer_vtable;
+static void *original_rigid_gatherer_vtable, *original_rigid_base_gatherer_vtable, *original_rigid_simple_gatherer_vtable;
 static ListAppendFn original_scene_rigid_append;
+static RigidFormatFn original_rigid_format;
+static RigidBatchFn original_rigid_batch;
+static BuildingDrawFn original_building_draw;
 static ViewPassFn original_alpha_prepass;
-static ClothGatherFn original_cloth_gather;
+static ClothGatherFn original_cloth_gather, original_sail_gather, original_sail_symbol_gather;
+static SailAddFn original_sail_add, original_sail_symbol_add;
 static SRWLOCK cloth_lock = SRWLOCK_INIT;
 static DrawTrackerFn original_draw_tracker;
 static CampaignDrawFn original_campaign_character, original_campaign_model;
@@ -1315,9 +1410,9 @@ static void __attribute__((thiscall)) draw_tracker_hook(BYTE *display, BYTE *tra
     }
     TrackerContext *context = tracker_context();
     BOOL track = fsr_on && fsr_units;
-    if (track) context->active = TRUE, context->tracker = tracker, context->soldier = NULL;
+    if (track) context->active = TRUE, context->tracker = tracker, context->soldier = NULL, context->model = tracker;
     original_draw_tracker(display, tracker, state, a3, a4, a5, a6);
-    if (track) context->active = FALSE;
+    if (track) context->active = FALSE, context->model = NULL;
 }
 
 // The campaign map draws its characters and other animated models outside the tracker draw; each object keys its own
@@ -1338,6 +1433,13 @@ static void __attribute__((thiscall)) campaign_model_hook(BYTE *model, DWORD a1,
     TrackerContext *context = open_campaign_object(model);
     original_campaign_model(model, a1, a2, a3, a4, a5);
     if (context) context->active = FALSE;
+}
+
+static BYTE __attribute__((thiscall)) leaving_character(BYTE *character, DWORD a1) {
+    TrackerContext *context = open_campaign_object(character);
+    BYTE drawn = ((LeavingCharacterFn)(engine + LEAVING_CHARACTER_DRAW_RVA))(character, a1);
+    if (context) context->active = FALSE;
+    return drawn;
 }
 
 static void record_tracker(BYTE *tracker) {
@@ -1560,6 +1662,8 @@ static void next_history(void) {
         fsr_counts[FSR_UNIT_SOLDIERS] += context->soldiers, fsr_counts[FSR_UNIT_BATCHED] += context->batched;
         fsr_counts[FSR_UNIT_PARTS] += context->parts, fsr_counts[FSR_UNIT_PARTS_PREVIOUS] += context->parts_previous;
         fsr_counts[FSR_UNIT_IMPOSTERS] += context->imposters, fsr_counts[FSR_UNIT_IMPOSTERS_PREVIOUS] += context->imposters_previous;
+        fsr_counts[FSR_MODEL_PARTS] += context->model_parts, fsr_counts[FSR_MODEL_PARTS_PREVIOUS] += context->model_parts_previous;
+        context->model_parts = context->model_parts_previous = 0;
         context->soldiers = context->batched = context->parts = context->parts_previous = context->imposters = context->imposters_previous = 0;
     }
     batch_recorded = 0;
@@ -1576,8 +1680,8 @@ static void next_history(void) {
     }
     if (history->banners_touched) memset(history->banner_keys, 0, sizeof history->banner_keys), history->banners_touched = 0;
     if (history->cloth_touched) memset((void *)history->cloth_keys, 0, sizeof history->cloth_keys), history->cloth_touched = 0;
-    if (history->projectile_count) memset(history->by_view, 0, sizeof history->by_view), memset(history->by_index, 0, sizeof history->by_index);
-    history->projectile_count = 0;
+    if (history->model_part_count) memset(history->by_object, 0, sizeof history->by_object), memset(history->by_world, 0, sizeof history->by_world);
+    history->model_part_count = 0;
     history->cloth_used = 0;
     history->full = 0;
     history->worlds_used = 0, history->bones_used = 0;
@@ -1611,12 +1715,23 @@ static BYTE *__attribute__((thiscall)) banner_shader_ctor(BYTE *shader, DWORD a1
     return result;
 }
 
-static BYTE *__attribute__((thiscall)) cloth_shader_ctor(BYTE *shader, BYTE *owner) {
-    BYTE *result = ((ShaderCtorFn)(engine + CLOTH_SHADER_CTOR_RVA))(shader, owner);
-    BYTE *format = shader + CLOTH_SHADER_FORMAT;
+static BYTE *cloth_shader(BYTE *shader, BYTE *owner, DWORD ctor, DWORD format_offset) {
+    BYTE *result = ((ShaderCtorFn)(engine + ctor))(shader, owner), *format = shader + format_offset;
     BYTE *stream = *(BYTE **)(format + SHADER_STREAMS) + (*(DWORD *)(format + SHADER_STREAM_COUNT) - 1) * STREAM_ENTRY_SIZE;
     ((AddElementFn)(engine + ADD_ELEMENT_RVA))(stream, SEMANTIC_TEXCOORD, ELEMENT_FLOAT3);
     return result;
+}
+
+static BYTE *__attribute__((thiscall)) cloth_shader_ctor(BYTE *shader, BYTE *owner) {
+    return cloth_shader(shader, owner, CLOTH_SHADER_CTOR_RVA, CLOTH_SHADER_FORMAT);
+}
+
+static BYTE *__attribute__((thiscall)) sail_shader_ctor(BYTE *shader, BYTE *owner) {
+    return cloth_shader(shader, owner, SAIL_SHADER_CTOR_RVA, SAIL_SHADER_FORMAT);
+}
+
+static BYTE *__attribute__((thiscall)) sail_symbol_shader_ctor(BYTE *shader, BYTE *owner) {
+    return cloth_shader(shader, owner, SAIL_SYMBOL_SHADER_CTOR_RVA, SAIL_SHADER_FORMAT);
 }
 
 static DWORD cloth_slot(const History *history, const BYTE *mesh) {
@@ -1625,45 +1740,85 @@ static DWORD cloth_slot(const History *history, const BYTE *mesh) {
     return i;
 }
 
+static const float *cloth_positions(const History *history, const BYTE *mesh, DWORD count) {
+    DWORD slot = cloth_slot(history, mesh);
+    return history->cloth_keys[slot] == mesh && history->cloth_counts[slot] == count ? history->cloth_positions + history->cloth_offsets[slot] : NULL;
+}
+
+// Where a mesh's positions go this frame, unless it has them already or the table is full.
+static float *keep_cloth(History *history, const BYTE *mesh, DWORD count) {
+    DWORD slot = cloth_slot(history, mesh), floats = count * 3;
+    if (history->cloth_keys[slot]) return NULL;
+    if (history->cloth_used + floats > history->cloth_capacity) {
+        DWORD capacity = history->cloth_capacity ? history->cloth_capacity * 2 : 0x40000;
+        while (capacity < history->cloth_used + floats) capacity *= 2;
+        history->cloth_positions = realloc(history->cloth_positions, capacity * sizeof(float)), history->cloth_capacity = capacity;
+    }
+    float *out = history->cloth_positions + history->cloth_used;
+    history->cloth_keys[slot] = mesh, history->cloth_counts[slot] = count, history->cloth_offsets[slot] = history->cloth_used;
+    history->cloth_used += floats, history->cloth_touched = TRUE;
+    fsr_counts[FSR_CLOTHS]++;
+    fsr_counts[FSR_CLOTHS_PREVIOUS] += cloth_positions(histories[1], mesh, count) != NULL;
+    return out;
+}
+
 // Keyed by mesh, which lasts from frame to frame: the gather may read another array than the add was handed.
 static void __attribute__((thiscall)) cloth_add(BYTE *node, DWORD index, const BYTE *vertices, DWORD count, void *pair) {
     original_cloth_add(node, index, vertices, count, pair);
     // An index past the node's meshes has no mesh.
     if (!fsr_on || !fsr_units || !vertices || index >= *(DWORD *)(node + CLOTH_MESH_COUNT)) return;
-    const BYTE *mesh = (*(BYTE ***)(node + CLOTH_MESHES))[index];
-    History *history = histories[0];
     AcquireSRWLockExclusive(&cloth_lock);
-    DWORD slot = cloth_slot(history, mesh), floats = count * 3;
-    if (!history->cloth_keys[slot] && history->cloth_used + floats > history->cloth_capacity) {
-        DWORD capacity = history->cloth_capacity ? history->cloth_capacity * 2 : 0x40000;
-        while (capacity < history->cloth_used + floats) capacity *= 2;
-        history->cloth_positions = realloc(history->cloth_positions, capacity * sizeof(float)), history->cloth_capacity = capacity;
-    }
-    if (!history->cloth_keys[slot]) {
-        float *out = history->cloth_positions + history->cloth_used;
-        for (DWORD v = 0; v < count; v++) memcpy(out + 3 * v, vertices + v * CLOTH_VERTEX, CLOTH_POSITION_BYTES);
-        history->cloth_keys[slot] = mesh, history->cloth_counts[slot] = count, history->cloth_offsets[slot] = history->cloth_used;
-        history->cloth_used += floats, history->cloth_touched = TRUE;
-        fsr_counts[FSR_CLOTHS]++;
-        const History *last = histories[1];
-        DWORD old = cloth_slot(last, mesh);
-        fsr_counts[FSR_CLOTHS_PREVIOUS] += last->cloth_keys[old] == mesh && last->cloth_counts[old] == count;
+    float *out = keep_cloth(histories[0], (*(BYTE ***)(node + CLOTH_MESHES))[index], count);
+    for (DWORD v = 0; out && v < count; v++) memcpy(out + 3 * v, vertices + v * CLOTH_VERTEX, CLOTH_POSITION_BYTES);
+    ReleaseSRWLockExclusive(&cloth_lock);
+}
+
+// Positions in the world: a sail's vertices are in its ship's space, and the ship moves too.
+static void keep_sail(BYTE *node, DWORD meshes, DWORD index, const float *world, const BYTE *vertices, DWORD count, DWORD stride) {
+    if (!fsr_on || !vertices || index >= *(DWORD *)(node + meshes)) return;
+    AcquireSRWLockExclusive(&cloth_lock);
+    float *out = keep_cloth(histories[0], (*(BYTE ***)(node + meshes + 4))[index], count);
+    for (DWORD v = 0; out && v < count; v++, out += 3) {
+        const float *p = (const float *)(vertices + v * stride);
+        for (int r = 0; r < 3; r++) out[r] = world[4 * r] * p[0] + world[4 * r + 1] * p[1] + world[4 * r + 2] * p[2] + world[4 * r + 3];
     }
     ReleaseSRWLockExclusive(&cloth_lock);
 }
 
-// The engine's vertices, each followed by its position last frame (its position now without one).
-static void __attribute__((thiscall)) cloth_gather(BYTE *mesh, InstanceSpan *mapped) {
+static void __attribute__((thiscall)) sail_add(BYTE *node, DWORD index, DWORD handle, const float *world, const BYTE *vertices, DWORD count, void *pair) {
+    original_sail_add(node, index, handle, world, vertices, count, pair);
+    keep_sail(node, SAIL_MESH_COUNT, index, world, vertices, count, SAIL_VERTEX);
+}
+
+static void __attribute__((thiscall)) sail_symbol_add(BYTE *node, DWORD index, DWORD handle, const float *world, const BYTE *vertices, DWORD count,
+                                                      void *pair) {
+    original_sail_symbol_add(node, index, handle, world, vertices, count, pair);
+    keep_sail(node, SAIL_SYMBOL_MESH_COUNT, index, world, vertices, count, SAIL_SYMBOL_VERTEX);
+}
+
+// The engine's vertices, each followed by its position in the frame before; without one, by the one kept now.
+static void write_cloth(BYTE *mesh, InstanceSpan *mapped, const BYTE *vertices, DWORD stride) {
     DWORD count = ((VertexCountFn)(*(void ***)mesh)[CLOTH_VERTEX_COUNT_SLOT])(mesh);
-    const BYTE *vertices = *(const BYTE **)(mesh + CLOTH_MESH_VERTICES);
-    const History *last = histories[drawn_behind() + 1];
-    DWORD slot = cloth_slot(last, mesh);
-    const float *previous = last->cloth_keys[slot] == mesh && last->cloth_counts[slot] == count ? last->cloth_positions + last->cloth_offsets[slot] : NULL;
+    int behind = drawn_behind();
+    const float *previous = cloth_positions(histories[behind + 1], mesh, count);
+    if (!previous) previous = cloth_positions(histories[behind], mesh, count);
     BYTE *out = mapped->data;
-    for (DWORD v = 0; v < count; v++, out += CLOTH_VERTEX_WIDE) {
-        memcpy(out, vertices + v * CLOTH_VERTEX, CLOTH_VERTEX);
-        memcpy(out + CLOTH_VERTEX, previous ? previous + 3 * v : (const void *)(vertices + v * CLOTH_VERTEX), CLOTH_POSITION_BYTES);
+    for (DWORD v = 0; v < count; v++, out += stride + CLOTH_POSITION_BYTES) {
+        memcpy(out, vertices + v * stride, stride);
+        memcpy(out + stride, previous ? previous + 3 * v : (const void *)(vertices + v * stride), CLOTH_POSITION_BYTES);
     }
+}
+
+static void __attribute__((thiscall)) cloth_gather(BYTE *mesh, InstanceSpan *mapped) {
+    write_cloth(mesh, mapped, *(const BYTE **)(mesh + CLOTH_MESH_VERTICES), CLOTH_VERTEX);
+}
+
+static void __attribute__((thiscall)) sail_gather(BYTE *mesh, InstanceSpan *mapped) {
+    write_cloth(mesh, mapped, *(const BYTE **)(mesh + SAIL_MESH_VERTICES), SAIL_VERTEX);
+}
+
+static void __attribute__((thiscall)) sail_symbol_gather(BYTE *mesh, InstanceSpan *mapped) {
+    write_cloth(mesh, mapped, *(const BYTE **)(mesh + SAIL_SYMBOL_MESH_VERTICES), SAIL_SYMBOL_VERTEX);
 }
 
 static BYTE *__attribute__((thiscall)) rigid_legacy_shader_ctor(BYTE *shader, BYTE *library) {
@@ -1672,93 +1827,306 @@ static BYTE *__attribute__((thiscall)) rigid_legacy_shader_ctor(BYTE *shader, BY
     return result;
 }
 
-// The same file's gbuffer entries: our vertex shader is served for both.
-static BYTE *__attribute__((thiscall)) rigid_standard_shader_ctor(BYTE *shader, BYTE *library) {
-    BYTE *result = ((ShaderCtorFn)(engine + RIGID_STANDARD_SHADER_CTOR_RVA))(shader, library);
+// The meshes of all its shaders take their record size from a format it built, and share our gather.
+static void __attribute__((thiscall)) rigid_format(BYTE *shader) {
+    original_rigid_format(shader);
     add_previous_world(shader + RIGID_SHADER_FORMAT, SEMANTIC_POSITION);
-    return result;
 }
 
-static DWORD projectile_hash(const void *a, DWORD b) {
-    return ((uint32_t)(uintptr_t)a * 2654435761u ^ b * 40503u) >> (32 - PROJECTILE_BITS);
+static DWORD model_hash(const BYTE *object, DWORD mesh) {
+    return ((uint32_t)(uintptr_t)object + mesh * 40503u) * 2654435761u >> (32 - MODEL_BITS);
 }
 
-static const Projectile *projectile_by_view(const History *history, const BYTE *view, DWORD occurrence) {
-    for (DWORD i = projectile_hash(view, occurrence), n = 0; n < PROJECTILE_SLOTS && history->by_view[i]; i = (i + 1) & (PROJECTILE_SLOTS - 1), n++) {
-        const Projectile *p = &history->projectiles[history->by_view[i] - 1];
-        if (p->view == view && p->occurrence == occurrence) return p;
+static DWORD world_hash(const void *world) {
+    const DWORD *words = world;
+    DWORD hash = 0;
+    for (int i = 0; i < 12; i++) hash = ((hash << 5 | hash >> 27) ^ words[i]) * 2654435761u;
+    return hash >> (32 - MODEL_BITS);
+}
+
+static const float *previous_world(const History *history, const void *world) {
+    for (DWORD i = world_hash(world); history->by_world[i]; i = (i + 1) & (MODEL_SLOTS - 1)) {
+        const ModelPart *part = &history->model_parts[history->by_world[i] - 1];
+        if (!memcmp(part->world, world, WORLD_BYTES)) return part->previous;
     }
     return NULL;
 }
 
-static const Projectile *projectile_by_index(const History *history, const BYTE *list, DWORD index) {
-    for (DWORD i = projectile_hash(list, index), n = 0; n < PROJECTILE_SLOTS && history->by_index[i]; i = (i + 1) & (PROJECTILE_SLOTS - 1), n++) {
-        const Projectile *p = &history->projectiles[history->by_index[i] - 1];
-        if (p->list == list && p->index == index) return p;
-    }
-    return NULL;
+// The rigid models this thread draws until the next call are this object's; answers whose they were.
+static BYTE *open_model(const void *object) {
+    TrackerContext *context = tracker_context();
+    BYTE *outer = context->model;
+    context->model = (BYTE *)object;
+    return outer;
 }
 
-static void index_projectile(WORD *table, DWORD slot, WORD entry) {
-    while (table[slot]) slot = (slot + 1) & (PROJECTILE_SLOTS - 1);
-    table[slot] = entry;
+static void draw_one_model(BYTE *object, DWORD model, DWORD draw) {
+    open_model(object);
+    ((ProjectileDrawFn)(engine + draw))(object, model);
+    open_model(NULL);
 }
 
-// On the display's thread, serially: each projectile's parts in drawing order.
 static void __attribute__((thiscall)) projectile_draw(BYTE *view, DWORD model) {
-    TrackerContext *context = fsr_on && fsr_units ? tracker_context() : NULL;
-    if (context) context->projectile_view = view, context->projectile_parts = 0;
-    ((ProjectileDrawFn)(engine + PROJECTILE_DRAW_RVA))(view, model);
-    if (context) context->projectile_view = NULL;
+    draw_one_model(view, model, PROJECTILE_DRAW_RVA);
+}
+
+static void __attribute__((thiscall)) plank_draw(BYTE *plank, DWORD model) {
+    draw_one_model(plank, model, PLANK_DRAW_RVA);
+}
+
+static void __attribute__((thiscall)) grapple_hook_draw(BYTE *hook, DWORD model) {
+    draw_one_model(hook, model, HOOK_DRAW_RVA);
+}
+
+static void __attribute__((thiscall)) broken_part_draw(BYTE *display, BYTE *part, DWORD parallel) {
+    BYTE *outer = open_model(part);
+    ((BrokenPartDrawFn)(engine + BROKEN_PART_DRAW_RVA))(display, part, parallel);
+    open_model(outer);
+}
+
+// The displays draw all their wrecks and torpedoes in one loop, which makes each one's matrix just before its model.
+static float *__attribute__((thiscall)) wreck_matrix(BYTE *wreck, float *out) {
+    open_model(wreck);
+    return ((WreckMatrixFn)(engine + WRECK_MATRIX_RVA))(wreck, out);
+}
+
+static float *__attribute__((thiscall)) torpedo_matrix(BYTE *torpedo, float *out, float time) {
+    open_model(torpedo);
+    return ((TorpedoMatrixFn)(engine + TORPEDO_MATRIX_RVA))(torpedo, out, time);
+}
+
+static void __attribute__((thiscall)) wrecks_draw(BYTE *display) {
+    ((DisplayDrawFn)(engine + WRECKS_DRAW_RVA))(display);
+    open_model(NULL);
+}
+
+static void __attribute__((thiscall)) torpedoes_draw(BYTE *display) {
+    ((DisplayDrawFn)(engine + TORPEDOES_DRAW_RVA))(display);
+    open_model(NULL);
+}
+
+BYTE __attribute__((fastcall, used)) trader_draw(BYTE *display, BYTE *trader, BYTE *model, float size, float distance, float time, BYTE *segment,
+                                                 BYTE *shroud) __asm__("_trader_draw");
+BYTE __attribute__((fastcall)) trader_draw(BYTE *display, BYTE *trader, BYTE *model, float size, float distance, float time, BYTE *segment,
+                                           BYTE *shroud) {
+    open_model(trader);
+    BYTE drawn = ((TraderDrawFn)(engine + TRADER_DRAW_RVA))(display, model, size, distance, time, segment, shroud);
+    open_model(NULL);
+    return drawn;
+}
+
+void __attribute__((fastcall, used)) carriage_draw(BYTE *system, BYTE *carriage, DWORD model, const float *world, BYTE *cull,
+                                                   BYTE *values) __asm__("_carriage_draw");
+void __attribute__((fastcall)) carriage_draw(BYTE *system, BYTE *carriage, DWORD model, const float *world, BYTE *cull, BYTE *values) {
+    open_model(carriage);
+    ((CarriageDrawFn)(engine + CARRIAGE_DRAW_RVA))(system, model, world, cull, values);
+    open_model(NULL);
+}
+
+// Shells move up in their array as others land, but each has its number, from 0.
+static void __attribute__((thiscall)) shell_draw(BYTE *display, BYTE *system, DWORD *shell, float time) {
+    open_model((const void *)(uintptr_t)(*shell + 1));
+    ((ShellDrawFn)(engine + SHELL_DRAW_RVA))(display, system, shell, time);
+    open_model(NULL);
+}
+
+// Only a building with moving parts: the others' worlds never change, and there are many.
+static const BYTE *moving_building(const BYTE *building) {
+    return building && *(DWORD *)(building + BUILDING_STILL_MODEL) == *(DWORD *)(engine + NO_MODEL_RVA) ? building : NULL;
+}
+
+// A building draws its own parts' buildings from inside.
+static void __attribute__((thiscall)) building_draw(BYTE *display, BYTE *building, BYTE *system, BYTE *effects, BYTE *cull) {
+    BYTE *outer = open_model(moving_building(building));
+    original_building_draw(display, building, system, effects, cull);
+    open_model(outer);
+}
+
+void __attribute__((fastcall, used)) cached_building_draw(BYTE *node, BYTE *building, DWORD model, const float *world, BYTE *cull, BYTE *pose,
+                                                          BYTE *values, DWORD parallel) __asm__("_cached_building_draw");
+void __attribute__((fastcall)) cached_building_draw(BYTE *node, BYTE *building, DWORD model, const float *world, BYTE *cull, BYTE *pose,
+                                                    BYTE *values, DWORD parallel) {
+    open_model(moving_building(building));
+    ((RigidDrawFn)(*(void ***)node)[RIGID_DRAW_SLOT])(node, model, world, cull, pose, values, parallel);
+    open_model(NULL);
+}
+
+// Its world is inside the gun's own record, which stays.
+void __attribute__((fastcall, used)) siege_gun(BYTE *node, DWORD unused, DWORD model, const float *world, BYTE *cull, BYTE *pose, BYTE *values,
+                                               DWORD parallel) __asm__("_siege_gun");
+void __attribute__((fastcall)) siege_gun(BYTE *node, DWORD unused, DWORD model, const float *world, BYTE *cull, BYTE *pose, BYTE *values,
+                                         DWORD parallel) {
+    (void)unused;
+    open_model(world);
+    ((RigidDrawFn)(*(void ***)node)[RIGID_DRAW_SLOT])(node, model, world, cull, pose, values, parallel);
+    open_model(NULL);
+}
+
+// None of these draws is told whose model it draws, but its caller's registers and frame still say. A train that stands
+// turns round, all in one frame: it gets no motion.
+void trader_draw_stub(void);
+void carriage_draw_stub(void);
+void cached_building_stub(void);
+void siege_gun_stub(void);
+__asm__(".text\n.intel_syntax noprefix\n"
+        ".globl _trader_draw_stub\n"
+        "_trader_draw_stub:\n"
+        "  mov edx, [ecx + 0x9c]\n"
+        "  lea edx, [edx + edi*8]\n"
+        "  jmp _trader_draw\n"
+        ".globl _carriage_draw_stub\n"
+        "_carriage_draw_stub:\n"
+        "  mov edx, [esp + 0x170]\n"
+        "  cmp dword ptr [edx + 0x64], 0\n"
+        "  mov edx, [esp + 0x14c]\n"
+        "  lea edx, [edx + edi]\n"
+        "  jne 1f\n"
+        "  xor edx, edx\n"
+        "1:\n"
+        "  jmp _carriage_draw\n"
+        ".globl _cached_building_stub\n"
+        "_cached_building_stub:\n"
+        "  mov [esp + 4], eax\n"
+        "  mov edx, [esp + 0x2c]\n"
+        "  mov edx, [edx + 0x10]\n"
+        "  jmp _cached_building_draw\n"
+        ".globl _siege_gun_stub\n"
+        "_siege_gun_stub:\n"
+        "  mov eax, [eax + 4]\n"
+        "  mov [esp + 4], eax\n"
+        "  jmp _siege_gun\n"
+        ".att_syntax\n");
+
+// Guns drawn as one batch, their worlds taken in order just before: each is drawn alone, so its parts are its own.
+static void __attribute__((thiscall)) rigid_batch(BYTE *node, DWORD count, const DWORD *models, const DWORD *worlds, BYTE *pose, const DWORD (*states)[2]) {
+    BOOL known = fsr_on && fsr_units && count == batch_recorded && count <= BATCH_SOLDIERS;
+    batch_recorded = 0;
+    if (!known) {
+        original_rigid_batch(node, count, models, worlds, pose, states);
+        return;
+    }
+    for (DWORD i = 0; i < count; i++) {
+        DWORD world[3] = {worlds[0], worlds[1], worlds[2] + i * WORLD_BYTES};
+        open_model(batch_trackers[i]);
+        original_rigid_batch(node, 1, models + i, world, pose, states + i);
+    }
+    open_model(NULL);
+}
+
+// A part is whole before its entry shows, as the engine's workers add theirs at the same time.
+static void claim_slot(WORD *table, DWORD slot, WORD entry) {
+    while (InterlockedCompareExchange16((volatile SHORT *)&table[slot], (SHORT)entry, 0)) slot = (slot + 1) & (MODEL_SLOTS - 1);
+}
+
+// Keys the part for the next frame, and answers the same one's world in the frame before.
+static const float *key_part(History *history, ModelPart *part, BYTE *object, DWORD mesh) {
+    part->object = object, part->mesh = mesh, part->occurrence = 0;
+    DWORD slot = model_hash(object, mesh), i = slot;
+    for (; history->by_object[i]; i = (i + 1) & (MODEL_SLOTS - 1)) {
+        const ModelPart *other = &history->model_parts[history->by_object[i] - 1];
+        part->occurrence += other->object == object && other->mesh == mesh;
+    }
+    claim_slot(history->by_object, i, (WORD)(part - history->model_parts + 1));
+    const History *last = histories[1];
+    for (i = slot; last->by_object[i]; i = (i + 1) & (MODEL_SLOTS - 1)) {
+        const ModelPart *old = &last->model_parts[last->by_object[i] - 1];
+        if (old->object == object && old->mesh == mesh && old->occurrence == part->occurrence) return old->world;
+    }
+    return NULL;
+}
+
+static ModelPart *new_part(History *history, const void *world) {
+    LONG entry = InterlockedIncrement(&history->model_part_count);
+    if (entry > MODEL_SLOTS / 2) {
+        table_full(4, "moving models'");
+        return NULL;
+    }
+    ModelPart *part = &history->model_parts[entry - 1];
+    memcpy(part->world, world, WORLD_BYTES);
+    return part;
+}
+
+static void __attribute__((thiscall)) ship_draw(BYTE *display, BYTE *ship, DWORD a2, DWORD parallel) {
+    TrackerContext *context = tracker_context();
+    context->ship.ship = ship, context->ship.moved = FALSE;
+    ((ShipDrawFn)(engine + SHIP_DRAW_RVA))(display, ship, a2, parallel);
+    context->ship.ship = NULL, context->ship.moved = FALSE;
+}
+
+// The engine's own interpolated quaternions aren't of unit length, so its matrices need a full inverse.
+static void set_ship_motion(ShipMotion *motion, const float *m, const float *last) {
+    float inverse[9] = {m[5] * m[10] - m[6] * m[9], m[2] * m[9] - m[1] * m[10], m[1] * m[6] - m[2] * m[5],
+                        m[6] * m[8] - m[4] * m[10], m[0] * m[10] - m[2] * m[8], m[2] * m[4] - m[0] * m[6],
+                        m[4] * m[9] - m[5] * m[8],  m[1] * m[8] - m[0] * m[9],  m[0] * m[5] - m[1] * m[4]};
+    float determinant = m[0] * inverse[0] + m[1] * inverse[3] + m[2] * inverse[6];
+    for (int r = 0; r < 3; r++) {
+        for (int c = 0; c < 3; c++)
+            motion->turn[3 * r + c] = (last[4 * r] * inverse[c] + last[4 * r + 1] * inverse[3 + c] + last[4 * r + 2] * inverse[6 + c]) / determinant;
+        motion->now[r] = m[4 * r + 3], motion->last[r] = last[4 * r + 3];
+    }
+}
+
+// A ship's matrices are kept as parts of no mesh, in the order its draw makes them.
+static float *__attribute__((thiscall)) ship_matrix(float *out, const float *quaternion, const float *position) {
+    ((QuaternionMatrixFn)(engine + QUATERNION_MATRIX_RVA))(out, quaternion, position);
+    ShipMotion *motion = &tracker_context()->ship;
+    if (!motion->ship || !fsr_on || !fsr_units) return out;
+    ModelPart *part = new_part(histories[0], out);
+    const float *last = part ? key_part(histories[0], part, motion->ship, NO_HISTORY) : NULL;
+    motion->moved = last != NULL;
+    if (last) set_ship_motion(motion, out, last);
+    return out;
+}
+
+// A ship's parts are culled one by one and many share a mesh, so counting them would mix them up: all move as the ship did.
+static void ship_previous(const ShipMotion *motion, const float *part, float *previous) {
+    for (int r = 0; r < 3; r++) {
+        const float *turn = motion->turn + 3 * r;
+        for (int c = 0; c < 3; c++) previous[4 * r + c] = turn[0] * part[c] + turn[1] * part[4 + c] + turn[2] * part[8 + c];
+        previous[4 * r + 3] = motion->last[r] + turn[0] * (part[3] - motion->now[0]) + turn[1] * (part[7] - motion->now[1]) + turn[2] * (part[11] - motion->now[2]);
+    }
+}
+
+static void note_model_part(TrackerContext *context, const BYTE *record) {
+    History *history = histories[0];
+    ModelPart *part = new_part(history, record + RIGID_ITEM_INSTANCE);
+    if (!part) return;
+    context->model_parts++;
+    if (context->model) {
+        const float *previous = key_part(history, part, context->model, *(DWORD *)record);
+        if (!previous) return;
+        memcpy(part->previous, previous, WORLD_BYTES);
+    } else {
+        ship_previous(&context->ship, part->world, part->previous);
+    }
+    context->model_parts_previous++;
+    // Most of a ship's parts share its own world: without one entry for them all, each would walk past the others'.
+    if (memcmp(part->previous, part->world, WORLD_BYTES) && !previous_world(history, part->world))
+        claim_slot(history->by_world, world_hash(part->world), (WORD)(part - history->model_parts + 1));
 }
 
 static DWORD __attribute__((thiscall)) scene_rigid_append(BYTE *list, BYTE *record, DWORD parallel) {
-    DWORD index = original_scene_rigid_append(list, record, parallel);
     TrackerContext *context = TlsGetValue(tracker_slot);
-    History *history = histories[0];
-    if (!context || !context->projectile_view || parallel) return index;
-    if (history->projectile_count == PROJECTILE_SLOTS / 2) {
-        table_full(4, "projectiles'");
-        return index;
-    }
-    Projectile *p = &history->projectiles[history->projectile_count];
-    p->view = context->projectile_view, p->occurrence = context->projectile_parts++, p->list = list, p->index = index;
-    // The item's own copy: reading it back through the list would also merge the list's pending appends here.
-    memcpy(p->world, record + RIGID_ITEM_INSTANCE, WORLD_BYTES);
-    // A display object freed and made again at the same address is most often another model.
-    const Projectile *old = projectile_by_view(histories[1], p->view, p->occurrence);
-    if (old && old->list != list) old = NULL;
-    memcpy(p->previous, old ? old->world : p->world, WORLD_BYTES);
-    WORD entry = (WORD)++history->projectile_count;
-    index_projectile(history->by_view, projectile_hash(p->view, p->occurrence), entry);
-    index_projectile(history->by_index, projectile_hash(list, index), entry);
-    fsr_counts[FSR_PROJECTILES]++;
-    fsr_counts[FSR_PROJECTILES_PREVIOUS] += old != NULL;
-    return index;
+    if (context && (context->model || context->ship.moved) && fsr_on && fsr_units) note_model_part(context, record);
+    return original_scene_rigid_append(list, record, parallel);
 }
 
-// Every rigid scene mesh's gather: the engine's copy, and for the two widened classes the previous world after it (a
-// projectile's last frame, else this frame's).
+// Every rigid scene mesh's gather: the engine's copy, and for the widened formats the previous world after it (its own
+// world for a part that didn't move).
 static void __attribute__((thiscall)) scene_rigid_gather(BYTE *gatherer, InstanceSpan *span, DWORD *ids) {
-    BYTE *list = *(BYTE **)(gatherer + GATHERER_LIST), *mesh = *(BYTE **)(gatherer + GATHERER_MESH);
     DWORD size = *(DWORD *)(gatherer + GATHERER_RECORD_SIZE), count = span->bytes / span->stride;
-    DWORD vtable = (DWORD)(*(BYTE **)mesh - engine);
-    BOOL wide = size == RIGID_INSTANCE_BYTES + WORLD_BYTES && (vtable == RIGID_MESH_VTABLE_RVA || vtable == RIGID_STANDARD_MESH_VTABLE_RVA);
-    if (!wide && !fsr_gather) {
+    if (size != RIGID_INSTANCE_BYTES + WORLD_BYTES) {
         ((GatherFn)(*(void ***)&original_rigid_gatherer_vtable)[1])(gatherer, span, ids);
         return;
     }
+    BYTE *list = *(BYTE **)(gatherer + GATHERER_LIST), *out = span->data;
     const History *history = histories[drawn_behind()];
-    BYTE *out = span->data;
+    BOOL moving = fsr_gather && history->model_part_count;
     for (DWORD i = 0; i < count; i++, out += size) {
         BYTE *data = ((InstanceDataFn)(*(void ***)list)[0])(list, ids[i]);
-        if (!wide || !fsr_gather) {
-            memcpy(out, data, wide ? RIGID_INSTANCE_BYTES : size);
-            continue;
-        }
-        const Projectile *p = history->projectile_count ? projectile_by_index(history, list, ids[i]) : NULL;
+        const float *previous = moving ? previous_world(history, data) : NULL;
         memcpy(out, data, RIGID_INSTANCE_BYTES);
-        memcpy(out + RIGID_INSTANCE_BYTES, p ? (const void *)p->previous : data, WORLD_BYTES);
+        if (fsr_gather) memcpy(out + RIGID_INSTANCE_BYTES, previous ? (const void *)previous : data, WORLD_BYTES);
     }
 }
 
@@ -2014,16 +2382,57 @@ static const char *install_units(void) {
     if (!error) error = api->patch(engine + CLOTH_STRIDE_RVA, cloth_stride, cloth_stride_wide, sizeof cloth_stride_wide);
     if (!error) error = patch_slot(CLOTH_ADD_SLOT_RVA, (void *)cloth_add, (void **)&original_cloth_add);
     if (!error) error = patch_slot(CLOTH_GATHER_SLOT_RVA, (void *)cloth_gather, (void **)&original_cloth_gather);
+    if (!error) error = patch_call(SAIL_SHADER_CALL_RVA, sail_shader_call, (void *)sail_shader_ctor);
+    if (!error) error = patch_call(SAIL_SYMBOL_SHADER_CALL_RVA, sail_symbol_shader_call, (void *)sail_symbol_shader_ctor);
+    if (!error) error = api->patch(engine + SAIL_STRIDE_RVA, sail_stride, sail_stride_wide, sizeof sail_stride_wide);
+    if (!error) error = api->patch(engine + SAIL_SYMBOL_STRIDE_RVA, sail_symbol_stride, sail_symbol_stride_wide, sizeof sail_symbol_stride_wide);
+    if (!error) error = patch_slot(SAIL_ADD_SLOT_RVA, (void *)sail_add, (void **)&original_sail_add);
+    if (!error) error = patch_slot(SAIL_SYMBOL_ADD_SLOT_RVA, (void *)sail_symbol_add, (void **)&original_sail_symbol_add);
+    if (!error) error = patch_slot(SAIL_GATHER_SLOT_RVA, (void *)sail_gather, (void **)&original_sail_gather);
+    if (!error) error = patch_slot(SAIL_SYMBOL_GATHER_SLOT_RVA, (void *)sail_symbol_gather, (void **)&original_sail_symbol_gather);
     if (!error) error = patch_call(RIGID_LEGACY_SHADER_CALL_RVA, rigid_legacy_shader_call, (void *)rigid_legacy_shader_ctor);
-    if (!error) error = patch_call(RIGID_STANDARD_SHADER_CALL_RVA, rigid_standard_shader_call, (void *)rigid_standard_shader_ctor);
+    if (!error)
+        error = api->hook(engine + RIGID_FORMAT_RVA, rigid_format_prologue, sizeof rigid_format_prologue, (const void *)rigid_format,
+                          (void **)&original_rigid_format);
     if (!error) {
         memcpy(rigid_gatherer_vtable, *(void ***)(engine + RIGID_GATHERER_VTABLE_IMMEDIATE_RVA), sizeof rigid_gatherer_vtable);
         rigid_gatherer_vtable[1] = (void *)scene_rigid_gather;
         error = patch_slot(RIGID_GATHERER_VTABLE_IMMEDIATE_RVA, rigid_gatherer_vtable, &original_rigid_gatherer_vtable);
     }
     if (!error) error = patch_slot(RIGID_BASE_GATHERER_VTABLE_IMMEDIATE_RVA, rigid_gatherer_vtable, &original_rigid_base_gatherer_vtable);
+    if (!error) error = patch_slot(RIGID_SIMPLE_GATHERER_VTABLE_IMMEDIATE_RVA, rigid_gatherer_vtable, &original_rigid_simple_gatherer_vtable);
     if (!error) error = patch_slot(RIGID_APPEND_SLOT_RVA, (void *)scene_rigid_append, (void **)&original_scene_rigid_append);
     if (!error) error = patch_call(PROJECTILE_DRAW_CALL_RVA, projectile_draw_call, (void *)projectile_draw);
+    if (!error) error = patch_call(TRADER_SHIP_CALL_RVA, trader_ship_call, (void *)trader_draw_stub);
+    if (!error) error = patch_call(TRADER_VILLAGER_CALL_RVA, trader_villager_call, (void *)trader_draw_stub);
+    if (!error) error = patch_call(TRADER_CART_CALL_RVA, trader_cart_call, (void *)trader_draw_stub);
+    if (!error) error = patch_call(CARRIAGE_FAR_CALL_RVA, carriage_far_call, (void *)carriage_draw_stub);
+    if (!error) error = patch_call(CARRIAGE_CALL_RVA, carriage_call, (void *)carriage_draw_stub);
+    if (!error) error = patch_call(SHELL_CALL_RVA, shell_call, (void *)shell_draw);
+    if (!error) error = patch_call(LEAVING_CHARACTER_CALL_RVA, leaving_character_call, (void *)leaving_character);
+    if (!error)
+        error = api->hook(engine + BUILDING_DRAW_RVA, building_draw_prologue, sizeof building_draw_prologue, (const void *)building_draw,
+                          (void **)&original_building_draw);
+    // Each keeps what follows the engine's own call in the same patch.
+    BYTE cached[] = {0xe8, 0, 0, 0, 0, 0x90, 0x83, 0x7d, 0x0c, 0x00}, gun[] = {0xe8, 0, 0, 0, 0, 0x66, 0x90};
+    int32_t offset = (int32_t)((BYTE *)cached_building_stub - (engine + BUILDING_CACHED_DRAW_RVA + 5));
+    memcpy(cached + 1, &offset, 4);
+    offset = (int32_t)((BYTE *)siege_gun_stub - (engine + SIEGE_GUN_DRAW_RVA + 5));
+    memcpy(gun + 1, &offset, 4);
+    if (!error) error = api->patch(engine + BUILDING_CACHED_DRAW_RVA, building_cached_draw, cached, sizeof cached);
+    if (!error) error = api->patch(engine + SIEGE_GUN_DRAW_RVA, siege_gun_draw, gun, sizeof gun);
+    if (!error) error = patch_call(BATCH_GUN_WORLD_CALL_RVA, batch_gun_world_call, (void *)batch_world_hook);
+    if (!error) error = patch_call(WRECKS_DRAW_CALL_RVA, wrecks_draw_call, (void *)wrecks_draw);
+    if (!error) error = patch_call(WRECK_MATRIX_CALL_RVA, wreck_matrix_call, (void *)wreck_matrix);
+    if (!error) error = patch_call(TORPEDOES_DRAW_CALL_RVA, torpedoes_draw_call, (void *)torpedoes_draw);
+    if (!error) error = patch_call(TORPEDO_MATRIX_CALL_RVA, torpedo_matrix_call, (void *)torpedo_matrix);
+    if (!error) error = patch_call(BROKEN_PART_CALL_RVA, broken_part_call, (void *)broken_part_draw);
+    if (!error) error = patch_call(PLANK_CALL_RVA, plank_call, (void *)plank_draw);
+    if (!error) error = patch_call(HOOK_CALL_RVA, hook_call, (void *)grapple_hook_draw);
+    if (!error) error = patch_call(SHIP_CALL_RVA, ship_call, (void *)ship_draw);
+    if (!error) error = patch_call(SHIP_MATRIX_CALL_RVA, ship_matrix_call, (void *)ship_matrix);
+    if (!error) error = patch_call(SHIP_CREW_MATRIX_CALL_RVA, ship_crew_matrix_call, (void *)ship_matrix);
+    if (!error) error = patch_slot(RIGID_BATCH_SLOT_RVA, (void *)rigid_batch, (void **)&original_rigid_batch);
     if (!error) api->on_frame_handoff(next_history);
     layout_ok = !error;
     return error;
