@@ -569,11 +569,11 @@ static void draw_rigid(const Frame *frame, DWORD id) {
     draw_instance(kind, scene_rigid_gather, &rigid_list, id, RIGID_INSTANCE_BYTES, part, previous);
 }
 
+// Each frame's place names the soldier and the frame.
 static void draw_bones(DWORD soldier) {
-    float bones[TEST_BONES * BONE_BYTES / 4];
-    values(bones, sizeof bones / 4, soldier, drawn);
     BOOL previous = there(soldier, drawn - 1) && !as_imposter(soldier, drawn - 1);
-    check(BONES, previous, holds(previous_bones(palette_of(soldier, drawn), (BYTE *)bones, TEST_BONES), sizeof bones / 4, soldier, drawn - previous));
+    const BonePlace *place = previous_place(palette_of(soldier, drawn), (BonePlace){soldier, drawn, TEST_BONES}, TRUE);
+    check(BONES, previous, previous ? place && place->slice == soldier && place->row == (DWORD)drawn - 1 : !place);
 }
 
 static void draw_imposter(const Frame *frame, DWORD index) {

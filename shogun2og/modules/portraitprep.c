@@ -41,7 +41,8 @@
 #define POSE_ROWS 0x184
 #define BONE_BYTES 48
 #define BONE_TEXELS 256
-#define BONE_ROW_BYTES 4096
+#define BONE_ROW_BYTES 4080
+#define BONE_LINK_BYTES 16
 #define WRAPPER_TEXTURE 0x18
 #define RENDERER_CONTEXT 0x8
 // A UI model adds one pose; the ring outlasts the frames the GPU may be behind.
@@ -159,8 +160,10 @@ static void fill_rows(BYTE *node, BYTE *texture, uint32_t start, uint32_t first,
     BYTE **rows = *(BYTE ***)(node + POSE_ROWS);
     for (uint32_t row = first; row < end; row++) {
         uint32_t bytes = *(uint32_t *)(rows[row] + 4) * BONE_BYTES;
-        memcpy((BYTE *)mapped.pData + (size_t)(row - target_start) * mapped.RowPitch, *(BYTE **)(rows[row] + 8),
-               bytes < BONE_ROW_BYTES ? bytes : BONE_ROW_BYTES);
+        BYTE *out = (BYTE *)mapped.pData + (size_t)(row - target_start) * mapped.RowPitch;
+        memcpy(out, *(BYTE **)(rows[row] + 8), bytes < BONE_ROW_BYTES ? bytes : BONE_ROW_BYTES);
+        // FSR's unit shader looks here for the row's previous bones: none.
+        memset(out + BONE_ROW_BYTES, 0, BONE_LINK_BYTES);
     }
     ID3D11DeviceContext_Unmap(context, target, 0);
     portrait_stats.rows_written += end - first;

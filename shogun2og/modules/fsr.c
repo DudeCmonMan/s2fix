@@ -12,7 +12,7 @@
 #include <wctype.h>
 
 // AMD FSR 3.1 as the game's anti-aliasing. Its parts are separate fixes switched together. What FSR needs from the
-// engine (the 11_1 device, wider records and bone rows, our shaders) is in place from start, so the AA menu switches it.
+// engine (the 11_1 device, wider records, our shaders) is in place from start, so the AA menu switches it.
 #define ENGINE_GLOBAL_RVA 0x1c9a920
 #define RENDER_DEVICE_RVA 0x1c9a93c
 #define TEXTURE_MANAGER_RVA 0x1c9ad50
@@ -150,8 +150,7 @@
 // The shader-cache loader (cdecl): ours are handed over by cache name as if read from the cache.
 #define SHADER_LOAD_RVA 0x14050e0
 #define DEVICE_NEW_BLOB_SLOT (0x88 / 4)
-// Units: the previous frame's bones in each bone row's second half, the previous world after each instance record.
-#define BONE_WIDTH_PUSH_RVA 0x14b26db
+// Units: a link in each bone row's last texel to the previous frame's bones, the previous world after each instance record.
 #define WEIGHTED_RECORD_SIZE_RVA 0x14b2b75
 #define WEIGHTED_B_RECORD_SIZE_RVA 0x14b2aef
 #define RIGID_RECORD_SIZE_RVA 0x14b2a59
@@ -159,6 +158,12 @@
 #define VTF_SHADER_CALL_RVA 0x13acdfc
 #define RIGID_SHADER_CTOR_RVA 0x13b84d0
 #define VTF_SHADER_CTOR_RVA 0x13ba080
+// Its techniques, each with the list of its vertex shader's textures (pushed as pointers: thiscall list; const item *).
+#define VTF_TECHNIQUES 0x764
+#define VTF_TECHNIQUE_SIZE 0x1c4
+#define VTF_TECHNIQUE_COUNT 9
+#define TECHNIQUE_VERTEX_TEXTURES 0x15c
+#define LIST_PUSH_RVA 0x98b40
 #define ADD_ELEMENT_RVA 0x14dc380
 #define SHADER_FORMAT 0x738
 #define SHADER_STREAM_COUNT 0x4
@@ -314,6 +319,8 @@
 #define SKINNED_B_APPEND_RVA 0x14bc680
 #define NODE_POSE_COUNT 0x180
 #define NODE_POSES 0x184
+#define NODE_TEXTURE_COUNT 0x1c0
+#define NODE_TEXTURES 0x1c4
 #define PALETTE_BONES 0x4
 #define PALETTE_DATA 0x8
 // The item's three world copies: the skinned record reads +0x54, the rigid one +0x9c; each kind's other is free.
@@ -327,8 +334,11 @@
 // A rigid list item's instance data, which the list's getter answers.
 #define RIGID_ITEM_INSTANCE 0xc
 #define BONE_BYTES 48
-#define PREVIOUS_BONES 4096
+#define BONE_TEXELS 256
+#define LINK_TEXEL 255
 #define BONE_TEXEL_BYTES 16
+#define MOST_BONES (LINK_TEXEL * BONE_TEXEL_BYTES / BONE_BYTES)
+#define MOST_BONE_TEXTURES 9
 #define MOST_BONE_STAGING 12
 #define SOLDIER_BITS 16
 #define SOLDIER_SLOTS (1 << SOLDIER_BITS)
@@ -468,13 +478,17 @@ typedef struct {
     float world[12];
     BYTE *mesh;
 } PartWorld;
+// Where a palette's row went in its frame's saved bones; no bones, no row.
+typedef struct {
+    DWORD slice, row, bones;
+} BonePlace;
 typedef struct Soldier {
     DWORD frame, first, parts;
     struct Soldier *previous;
     BOOL imposter;
     float imposter_position[3];
     BYTE *palettes[2];
-    DWORD bones[2], bone_counts[2];
+    BonePlace places[2];
 } Soldier;
 // A banner's key: its slot's layer list in the flag object, its mesh, and how many came before with both this frame.
 typedef struct {
@@ -501,8 +515,6 @@ typedef struct {
     BYTE *volatile palette_keys[PALETTE_SLOTS];
     Soldier *volatile palette_owners[PALETTE_SLOTS];
     volatile LONG worlds_used, touched, full;
-    float *bones;
-    DWORD bones_used, bones_capacity;
     BYTE *banner_keys[BANNER_SLOTS];
     Banner banners[BANNER_SLOTS];
     BOOL banners_touched;
@@ -529,6 +541,20 @@ typedef struct {
     DWORD frame;
 } ImposterMove;
 #define SHARED_PALETTE ((Soldier *)1)
+// The engine's texture parameter and the handle it binds, as far as binding reads them.
+typedef struct {
+    BYTE unread[0x24];
+    ID3D11ShaderResourceView *view;
+} TextureHandle;
+typedef struct {
+    void *unread[3];
+    const TextureHandle *handle;
+    void *alternative;
+    const char *name;
+    void *sampler;
+    BOOL missing;
+} TextureParameter;
+typedef void(__attribute__((thiscall)) *TextureListPushFn)(BYTE *list, const TextureParameter **item);
 
 static const BYTE level_list_expected[] = {0x6a, 0x03, 0x8d, 0x44, 0x24, 0x20, 0x50};
 static const BYTE caps_level_expected[] = {0x74, 0x0f}, caps_level_replacement[] = {0x7d, 0x0f};
@@ -540,7 +566,6 @@ static const BYTE camera_finalize_call[] = {0xe8, 0x60, 0xb1, 0x04, 0x00}, wind_
 static const BYTE gbuffer_targets_prologue[] = {0x83, 0xec, 0x20, 0x56, 0x8b, 0xf1};
 static const BYTE gbuffer_dtor_prologue[] = {0x56, 0x8b, 0xf1, 0x57, 0x8b, 0x4e, 0x4c};
 static const BYTE shader_load_prologue[] = {0xff, 0x74, 0x24, 0x1c, 0xff, 0x74, 0x24, 0x1c};
-static const BYTE bone_width_push[] = {0x68, 0x00, 0x01, 0x00, 0x00}, bone_width_wide[] = {0x68, 0x00, 0x02, 0x00, 0x00};
 static const BYTE record_size[] = {0x50, 0x00, 0x00, 0x00}, record_size_wide[] = {0x80, 0x00, 0x00, 0x00};
 static const BYTE rigid_shader_call[] = {0xe8, 0xe7, 0xb6, 0x00, 0x00}, vtf_shader_call[] = {0xe8, 0x7f, 0xd2, 0x00, 0x00};
 static const BYTE fill_texture_prologue[] = {0x83, 0xec, 0x0c, 0x80, 0xb9, 0xa0, 0x01, 0x00, 0x00, 0x00};
@@ -632,7 +657,7 @@ __declspec(dllexport) volatile LONG fsr_objects = 1;
 __declspec(dllexport) volatile LONG fsr_units = 1;
 // 0 leaves Deferred Alpha its one target: rain and snow mark nothing for FSR.
 __declspec(dllexport) volatile LONG fsr_weather = 1;
-// 0 hands the bone fill, the gathers and the soldier hooks back to the engine's own work, to time the wider layout.
+// 0 hands the bone fill, the gathers and the soldier hooks back to the engine's own work, to time them: its fill writes no links.
 __declspec(dllexport) volatile LONG fsr_fill = 1, fsr_gather = 1, fsr_track = 1;
 // 0 rewrites the bone textures in place, as the engine does.
 __declspec(dllexport) volatile LONG fsr_bone_staging = 1;
@@ -640,6 +665,9 @@ __declspec(dllexport) volatile LONG fsr_bone_staging = 1;
 __declspec(dllexport) volatile LONG fsr_shaders = 1;
 __declspec(dllexport) FsrFrameHookFn volatile fsr_frame_hook;
 __declspec(dllexport) volatile LONG fsr_counts[FSR_COUNTS];
+// Called for each bone row written; a link slice of 0 is none.
+typedef void (*BoneRowFn)(const BYTE *palette, const BYTE *current, DWORD bones, DWORD slice, DWORD row, DWORD link_slice, DWORD link_row, DWORD frame);
+__declspec(dllexport) BoneRowFn volatile bone_row_filled;
 // What the getter last answered, as the targets are made: FSR, and an upscaling mode (targets before A at the render
 // size; read by the AA branch's stub).
 static volatile BOOL fsr_on;
@@ -717,6 +745,13 @@ static PoseAppendFn original_pose_append;
 static FillTextureFn original_fill_texture;
 static ID3D11Texture2D *bone_staging[MOST_BONE_STAGING];
 static int bone_staging_count, oldest_staging;
+// The bone rows of the drawn frame and of the last one, which the shaders read, by frame parity: apart from the engine's
+// textures, as a frame can fill those again.
+static ID3D11Texture2D *frame_bones[2];
+static DWORD saved_frame = NO_HISTORY;
+static BOOL slice_saved[MOST_BONE_TEXTURES], bone_arrays_failed;
+static TextureHandle bone_handles[2];
+static TextureParameter previous_bones_parameter = {.handle = bone_handles, .name = "previous_bones"};
 static GatherFn original_rigid_gather;
 static volatile LONG full_tables;
 
@@ -838,8 +873,18 @@ static void stop(const char *why) {
     failure_rebuild = TRUE;
 }
 
+static void release_bone_arrays(void) {
+    for (int i = 0; i < 2; i++) {
+        if (bone_handles[i].view) ID3D11ShaderResourceView_Release(bone_handles[i].view);
+        if (frame_bones[i]) ID3D11Texture2D_Release(frame_bones[i]);
+        bone_handles[i].view = NULL, frame_bones[i] = NULL;
+    }
+}
+
 // A rebuild may also take the device away, and FSR's objects would keep it alive: all of it goes, made again next frame.
 static void release_targets(void) {
+    release_bone_arrays();
+    bone_arrays_failed = FALSE;
     for (int i = 0; i < bone_staging_count; i++) ID3D11Texture2D_Release(bone_staging[i]);
     bone_staging_count = oldest_staging = 0;
     if (fsr_device) fsr_shutdown();
@@ -1087,24 +1132,11 @@ static const struct object_blob *our_shader(const EngineWString *path) {
     return NULL;
 }
 
-// A skinned unit vertex shader not ours would read the widened bone rows as 256 wide.
-static void check_bone_reader(const EngineWString *path) {
-    char name[MAX_PATH];
-    DWORD n = 0;
-    for (DWORD i = 0; path && path->text && i < path->length && n + 1 < sizeof name; i++) name[n++] = (char)towlower(path->text[i]);
-    name[n] = 0;
-    if (strstr(name, "variant_vtf_supported") && strstr(name, "variantweightedvtf.hlsl_vs_"))
-        api->log_line("fsr: the engine asked for %s, a unit shader reading the bone rows that FSR doesn't have; those units will draw wrong", name);
-}
-
-// Ours are the shaders that also write their objects' motion or read the widened bone rows, served only with the whole
-// layout installed; asked again (check only) the engine keeps what it made.
+// Ours are the shaders that also write their objects' motion, served only with the whole layout installed; asked again
+// (check only) the engine keeps what it made.
 static BYTE __cdecl shader_load_hook(BYTE *device, void *source, EngineWString *second, EngineWString *first, void *defines, BYTE **out, BYTE check_only) {
     const struct object_blob *ours = layout_ok && fsr_shaders ? our_shader(first) : NULL;
-    if (!ours) {
-        if (!check_only) check_bone_reader(first);
-        return original_shader_load(device, source, second, first, defines, out, check_only);
-    }
+    if (!ours) return original_shader_load(device, source, second, first, defines, out, check_only);
     if (check_only) return 1;
     BYTE *blob = ((NewBlobFn)(*(void ***)device)[DEVICE_NEW_BLOB_SLOT])(device, ours->size);
     memcpy(((BlobDataFn)(*(void ***)blob)[0])(blob), ours->dxbc, ours->size);
@@ -1394,7 +1426,7 @@ static Soldier *frame_soldier(BYTE *tracker, TrackerContext *context, BOOL batch
     soldier->first = NO_HISTORY;
     soldier->imposter = FALSE;
     soldier->palettes[0] = soldier->palettes[1] = NULL;
-    soldier->bones[0] = soldier->bones[1] = NO_HISTORY;
+    soldier->places[0].bones = soldier->places[1].bones = 0;
     Soldier *previous = soldier_entry(histories[1], tracker, NULL);
     soldier->previous = previous && previous->frame + 1 == history_frame ? previous : NULL;
     context->soldiers++;
@@ -1597,33 +1629,62 @@ static void __attribute__((thiscall)) rigid_gather(BYTE *gatherer, InstanceSpan 
     }
 }
 
-static const BYTE *previous_bones(BYTE *palette, const BYTE *current, DWORD bones) {
-    if (!fsr_on || !fsr_units) return current;
-    int drawn = drawn_behind();
-    History *history = histories[drawn];
+// The palette's place among last frame's rows, if its soldier had one with as many bones; a kept row's own place is
+// noted for the next frame.
+static const BonePlace *previous_place(BYTE *palette, BonePlace place, BOOL kept) {
+    History *history = histories[drawn_behind()];
     Soldier *soldier = NULL;
     for (DWORD i = hash_slot(palette), n = 0; n < PALETTE_SLOTS && history->palette_keys[i]; i = (i + 1) & (PALETTE_SLOTS - 1), n++)
         if (history->palette_keys[i] == palette) {
             soldier = history->palette_owners[i];
             break;
         }
-    if (!soldier || soldier == SHARED_PALETTE) return current;
+    if (!soldier || soldier == SHARED_PALETTE) return NULL;
     int k = soldier->palettes[1] == palette;
-    if (soldier->bones[k] == NO_HISTORY) {
-        DWORD floats = bones * BONE_BYTES / sizeof(float);
-        if (history->bones_used + floats > history->bones_capacity) {
-            DWORD capacity = history->bones_capacity ? history->bones_capacity * 2 : 0x100000;
-            while (capacity < history->bones_used + floats) capacity *= 2;
-            history->bones = realloc(history->bones, capacity * sizeof(float)), history->bones_capacity = capacity;
-        }
-        memcpy(history->bones + history->bones_used, current, bones * BONE_BYTES);
-        soldier->bones[k] = history->bones_used, soldier->bone_counts[k] = bones;
-        history->bones_used += floats;
-    }
-    Soldier *previous = soldier->previous;
-    if (!previous || previous->bones[k] == NO_HISTORY || previous->bone_counts[k] != bones) return current;
+    if (kept) soldier->places[k] = place;
+    const Soldier *previous = soldier->previous;
+    if (!previous || !place.bones || previous->places[k].bones != place.bones) return NULL;
     fsr_counts[FSR_UNIT_ROWS_PREVIOUS]++;
-    return (const BYTE *)(histories[drawn + 1]->bones + previous->bones[k]);
+    return &previous->places[k];
+}
+
+static BOOL make_bone_arrays(ID3D11DeviceContext *context, ID3D11Texture2D *texture, DWORD slices) {
+    D3D11_TEXTURE2D_DESC engine_desc;
+    ID3D11Texture2D_GetDesc(texture, &engine_desc);
+    D3D11_TEXTURE2D_DESC desc = {engine_desc.Width, engine_desc.Height, 1, slices, engine_desc.Format, {1, 0}, D3D11_USAGE_DEFAULT,
+                                 D3D11_BIND_SHADER_RESOURCE, 0, 0};
+    ID3D11Device *d3d;
+    ID3D11DeviceContext_GetDevice(context, &d3d);
+    HRESULT status = S_OK;
+    for (int i = 0; i < 2 && SUCCEEDED(status); i++) {
+        status = ID3D11Device_CreateTexture2D(d3d, &desc, NULL, &frame_bones[i]);
+        if (SUCCEEDED(status)) status = ID3D11Device_CreateShaderResourceView(d3d, (ID3D11Resource *)frame_bones[i], NULL, &bone_handles[i].view);
+    }
+    ID3D11Device_Release(d3d);
+    if (FAILED(status)) {
+        api->log_line("fsr: last frame's soldier poses can't be kept (0x%08lx); soldiers may ghost until the next graphics reset", status);
+        release_bone_arrays();
+        bone_arrays_failed = TRUE;
+        return FALSE;
+    }
+    return TRUE;
+}
+
+static void copy_bone_rows(ID3D11DeviceContext *context, ID3D11Texture2D *to, DWORD slice, ID3D11Texture2D *from, DWORD rows) {
+    D3D11_BOX used = {0, 0, 0, BONE_TEXELS, rows, 1};
+    ID3D11DeviceContext_CopySubresourceRegion(context, (ID3D11Resource *)to, slice, 0, 0, 0, (ID3D11Resource *)from, 0, &used);
+}
+
+// At a frame's first fill the arrays change roles. None before FSR's first frame, which releases these with its other
+// objects.
+static BOOL ready_bone_arrays(ID3D11DeviceContext *context, ID3D11Texture2D *texture, DWORD slices, DWORD frame) {
+    if (!fsr_on || !fsr_units || !fsr_device || bone_arrays_failed) return FALSE;
+    if (!frame_bones[0] && !make_bone_arrays(context, texture, slices)) return FALSE;
+    if (saved_frame == frame) return TRUE;
+    previous_bones_parameter.handle = &bone_handles[~frame & 1];
+    memset(slice_saved, 0, sizeof slice_saved);
+    saved_frame = frame;
+    return TRUE;
 }
 
 // The oldest staging texture, or a new one while the GPU still copies from that.
@@ -1652,8 +1713,8 @@ static ID3D11Texture2D *map_bone_staging(ID3D11DeviceContext *context, ID3D11Tex
     return SUCCEEDED(ID3D11DeviceContext_Map(context, (ID3D11Resource *)staging, 0, D3D11_MAP_WRITE, 0, mapped)) ? staging : NULL;
 }
 
-// The engine's fill (this frame's bones from texel 0) with the previous frame's from texel 256. Copied from staging: the
-// driver would hold a whole new texture for each WRITE_DISCARD, and stalls every map once 128 MB are held.
+// The engine's fill, with each row's link to its soldier's bones of last frame in the last texel. Copied from staging:
+// the driver would hold a whole new texture for each WRITE_DISCARD, and stalls every map once 128 MB are held.
 static void __attribute__((thiscall)) fill_texture_hook(BYTE *node, BYTE *texture, DWORD first) {
     if (!fsr_fill) {
         original_fill_texture(node, texture, first);
@@ -1664,25 +1725,32 @@ static void __attribute__((thiscall)) fill_texture_hook(BYTE *node, BYTE *textur
     BYTE *device = *(BYTE **)(engine + RENDER_DEVICE_RVA);
     BYTE *renderer = ((GetRendererFn)(*(void ***)device)[GET_RENDERER_SLOT])(device);
     BYTE *wrapper = ((WrapperFn)(engine + TEXTURE_WRAPPER_RVA))(texture);
-    ID3D11Resource *resource = *(ID3D11Resource **)(wrapper + WRAPPER_TEXTURE);
+    ID3D11Texture2D *bone_texture = *(ID3D11Texture2D **)(wrapper + WRAPPER_TEXTURE);
     ID3D11DeviceContext *context = *(ID3D11DeviceContext **)(renderer + RENDERER_CONTEXT);
+    DWORD slice = 0, frame = history_frame - drawn_behind();
+    while ((*(BYTE ***)(node + NODE_TEXTURES))[slice] != texture) slice++;
+    BOOL ready = ready_bone_arrays(context, bone_texture, *(DWORD *)(node + NODE_TEXTURE_COUNT), frame), kept = ready && !slice_saved[slice];
     D3D11_MAPPED_SUBRESOURCE mapped;
-    ID3D11Texture2D *staging = fsr_bone_staging ? map_bone_staging(context, (ID3D11Texture2D *)resource, &mapped) : NULL;
-    if (!staging && FAILED(ID3D11DeviceContext_Map(context, resource, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) return;
+    ID3D11Texture2D *staging = fsr_bone_staging ? map_bone_staging(context, bone_texture, &mapped) : NULL;
+    if (!staging && FAILED(ID3D11DeviceContext_Map(context, (ID3D11Resource *)bone_texture, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) return;
+    BoneRowFn row_filled = bone_row_filled;
     BYTE **poses = *(BYTE ***)(node + NODE_POSES);
     for (DWORD r = 0; r < rows; r++) {
         BYTE *palette = poses[first + r], *row = (BYTE *)mapped.pData + (size_t)r * mapped.RowPitch;
-        DWORD bones = *(DWORD *)(palette + PALETTE_BONES);
-        if (bones > PREVIOUS_BONES / BONE_BYTES) bones = PREVIOUS_BONES / BONE_BYTES;
+        DWORD bones = min(*(DWORD *)(palette + PALETTE_BONES), MOST_BONES);
         const BYTE *current = *(BYTE **)(palette + PALETTE_DATA);
         memcpy(row, current, bones * BONE_BYTES);
-        memcpy(row + PREVIOUS_BONES, previous_bones(palette, current, bones), bones * BONE_BYTES);
+        const BonePlace *previous = ready ? previous_place(palette, (BonePlace){slice, r, bones}, kept) : NULL;
+        float link[4] = {0};
+        if (previous) link[0] = (float)(previous->slice + 1), link[1] = (float)previous->row;
+        memcpy(row + LINK_TEXEL * BONE_TEXEL_BYTES, link, sizeof link);
+        if (row_filled) row_filled(palette, current, bones, slice, r, (DWORD)link[0], (DWORD)link[1], frame);
     }
     fsr_counts[FSR_UNIT_ROWS] += rows;
-    ID3D11DeviceContext_Unmap(context, staging ? (ID3D11Resource *)staging : resource, 0);
-    if (!staging || !rows) return;
-    D3D11_BOX used = {0, 0, 0, 2 * PREVIOUS_BONES / BONE_TEXEL_BYTES, rows, 1};
-    ID3D11DeviceContext_CopySubresourceRegion(context, resource, 0, 0, 0, 0, (ID3D11Resource *)staging, 0, &used);
+    ID3D11DeviceContext_Unmap(context, staging ? (ID3D11Resource *)staging : (ID3D11Resource *)bone_texture, 0);
+    if (!rows) return;
+    if (staging) copy_bone_rows(context, bone_texture, 0, staging, rows);
+    if (kept) copy_bone_rows(context, frame_bones[frame & 1], slice, bone_texture, rows), slice_saved[slice] = TRUE;
 }
 
 static size_t history_bytes(void) {
@@ -1720,7 +1788,7 @@ static void next_history(void) {
     history->model_part_count = 0;
     history->cloth_used = 0;
     history->full = 0;
-    history->worlds_used = 0, history->bones_used = 0;
+    history->worlds_used = 0;
     memmove(histories + 1, histories, oldest * sizeof *histories);
     histories[0] = history;
 }
@@ -1741,6 +1809,9 @@ static BYTE *__attribute__((thiscall)) rigid_shader_ctor(BYTE *shader, BYTE *lib
 static BYTE *__attribute__((thiscall)) vtf_shader_ctor(BYTE *shader, BYTE *library) {
     BYTE *result = ((ShaderCtorFn)(engine + VTF_SHADER_CTOR_RVA))(shader, library);
     add_previous_world(shader + SHADER_FORMAT, SEMANTIC_TEXCOORD);
+    const TextureParameter *parameter = &previous_bones_parameter;
+    for (int i = 0; i < VTF_TECHNIQUE_COUNT; i++)
+        ((TextureListPushFn)(engine + LIST_PUSH_RVA))(shader + VTF_TECHNIQUES + i * VTF_TECHNIQUE_SIZE + TECHNIQUE_VERTEX_TEXTURES, &parameter);
     return result;
 }
 
@@ -2372,8 +2443,7 @@ static const char *install_units(void) {
             return "no memory for the units' history";
     if ((tracker_slot = TlsAlloc()) == TLS_OUT_OF_INDEXES) return "no thread-local slot for the units' history";
     api->on_graphics_reset(release_targets, NULL);
-    const char *error = api->patch(engine + BONE_WIDTH_PUSH_RVA, bone_width_push, bone_width_wide, sizeof bone_width_wide);
-    if (!error) error = api->patch(engine + WEIGHTED_RECORD_SIZE_RVA, record_size, record_size_wide, sizeof record_size_wide);
+    const char *error = api->patch(engine + WEIGHTED_RECORD_SIZE_RVA, record_size, record_size_wide, sizeof record_size_wide);
     if (!error) error = api->patch(engine + WEIGHTED_B_RECORD_SIZE_RVA, record_size, record_size_wide, sizeof record_size_wide);
     if (!error) error = api->patch(engine + RIGID_RECORD_SIZE_RVA, record_size, record_size_wide, sizeof record_size_wide);
     if (!error) error = patch_call(RIGID_SHADER_CALL_RVA, rigid_shader_call, (void *)rigid_shader_ctor);
