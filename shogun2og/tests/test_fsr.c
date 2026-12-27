@@ -19,7 +19,7 @@
 #define BUILDING_BYTES 0x124
 #define GUN_BYTES 0x44
 
-enum { CLOTH_ARRAYS, CLOTH_COPIES, BANNERS, WORLDS, BONES, IMPOSTERS, PROJECTILES, TRADER_MODELS, CARTS, CARRIAGES, SHELLS, BUILDINGS, SIEGE_GUNS, GUNS, SHIPS, SAILS, KINDS };
+enum { CLOTH_ARRAYS, CLOTH_COPIES, BANNERS, WORLDS, BONES, IMPOSTERS, PROJECTILES, TRADER_MODELS, CARTS, CARRIAGES, SHELLS, BUILDINGS, SIEGE_GUNS, GUNS, MARKERS, SHIPS, SAILS, KINDS };
 #define MODEL_KINDS (SHIPS - PROJECTILES)
 #define SHIP_COUNT 6
 #define SHIP_PARTS 60
@@ -29,7 +29,7 @@ enum { CLOTH_ARRAYS, CLOTH_COPIES, BANNERS, WORLDS, BONES, IMPOSTERS, PROJECTILE
 #define SAIL_VERTICES 60
 static const char *const kinds[KINDS] = {"cloths, the arrays drawn", "cloths, copies drawn", "banners", "soldiers' parts", "soldiers' bones", "imposters",
                                          "projectiles' parts", "traders' parts", "traders' carts' parts", "carriages' parts", "shells' parts",
-                                         "buildings' parts", "siege guns' parts", "guns' parts", "ships' parts", "sails and symbols"};
+                                         "buildings' parts", "siege guns' parts", "guns' parts", "placement markers' parts", "ships' parts", "sails and symbols"};
 typedef struct {
     DWORD cloths, cloth_items[CLOTHS], rigid_items, rigid_parts[ALL_PARTS], banners, banner_parts[OBJECTS * PARTS];
     DWORD imposters, imposter_soldiers[OBJECTS + 1];
@@ -313,6 +313,49 @@ static void draw_guns(void) {
     rigid_batch(train, count, models, array, views, (const DWORD(*)[2])states);
 }
 
+// The list is made again elsewhere each frame, as the engine makes it: a formation (a facing arrow, a group per unit), then a
+// loose group. The first unit loses soldiers nobody sees, the second its whole group.
+#define MARKER_UNIT_BYTES 0x40
+static BYTE marker_list[4], marked_units[3 * MARKER_UNIT_BYTES], *groups[8][4];
+
+static void draw_marker(DWORD k) {
+    if (model_there(model_number(MARKERS, k), updated)) append_model(model_number(MARKERS, k));
+}
+
+static float *__attribute__((thiscall)) position_of(BYTE *marker, float *out) {
+    miscounted += marker != (BYTE *)groups || out != (float *)views;
+    return out;
+}
+
+// Each entry's position is asked before it is culled.
+static void marker_entry(DWORD k) {
+    miscounted += marker_position((BYTE *)groups, (float *)views) != (float *)views;
+    if (k < MODELS) draw_marker(k);
+}
+
+static void __attribute__((thiscall)) draw_soldier_markers(BYTE *display, BYTE *group) {
+    DWORD unit = (DWORD)(*(BYTE **)(group + SOLDIER_MARKERS_UNIT) - marked_units) / MARKER_UNIT_BYTES;
+    miscounted += display != train;
+    if (unit == 0)
+        for (int lost = updated % 3; lost < 3; lost++) marker_entry(MODELS);
+    if (unit == 1) marker_entry(MODELS);
+    if (unit == 2) marker_entry(1), marker_entry(2), marker_entry(3);
+}
+
+static void draw_group(DWORD unit) {
+    BYTE **group = groups[(unit + updated) % 8];
+    group[SOLDIER_MARKERS_UNIT / 4] = marked_units + unit * MARKER_UNIT_BYTES;
+    soldier_markers_draw(train, (BYTE *)group);
+}
+
+static void __attribute__((thiscall)) draw_markers(BYTE *list, BYTE *display, DWORD flag) {
+    miscounted += list != marker_list || display != train || flag != 1;
+    draw_marker(0);
+    draw_group(0);
+    if (updated % 4) draw_group(1);
+    draw_group(2);
+}
+
 // Up to 1500 m out, slightly off unit length as the engine's are. The second matrix is the crew's;
 // a third of the parts are at the ship's own.
 static void ship_place(DWORD ship, DWORD order, int frame, float *m) {
@@ -514,6 +557,8 @@ static void update(void) {
     for (int kind = PROJECTILES; kind < GUNS; kind++)
         for (DWORD k = 0; k < MODELS; k++) draw_model(kind, (k + updated) % MODELS);
     draw_guns();
+    markers_draw(marker_list, train, 1);
+    miscounted += context->model != NULL;
     draw_ships();
     for (DWORD i = 0; i < MODEL_SLOTS; i++) {
         const ModelPart *part = histories[0]->by_world[i] ? &histories[0]->model_parts[histories[0]->by_world[i] - 1] : NULL;
@@ -617,6 +662,8 @@ static const char *install(void) {
     engine = VirtualAlloc(NULL, RENDER_DEVICE_RVA + 4, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
     *(void ***)(engine + BANNER_GATHERER_VTABLE_IMMEDIATE_RVA) = *(void ***)(engine + RIGID_GATHERER_VTABLE_IMMEDIATE_RVA) = no_vtable;
     jump(PROJECTILE_DRAW_RVA, draw_projectile), jump(TRADER_DRAW_RVA, draw_trader), jump(CARRIAGE_DRAW_RVA, draw_carriage), jump(SHELL_DRAW_RVA, draw_shell);
+    jump(MARKERS_DRAW_RVA, draw_markers), jump(SOLDIER_MARKERS_DRAW_RVA, draw_soldier_markers);
+    jump(MARKER_POSITION_RVA, position_of);
     jump(SHIP_DRAW_RVA, draw_ship), jump(QUATERNION_MATRIX_RVA, make_matrix);
     *(BYTE **)(trade_display + 0x9c) = traders;
     const char *error = install_units();

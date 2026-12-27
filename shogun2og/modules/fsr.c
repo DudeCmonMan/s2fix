@@ -286,8 +286,6 @@
 #define NO_MODEL_RVA 0x17a98f0
 #define BUILDING_STILL_MODEL 0x0
 #define SIEGE_GUN_DRAW_RVA 0x88d99c
-#define LEAVING_CHARACTER_CALL_RVA 0xb7783a
-#define LEAVING_CHARACTER_DRAW_RVA 0x898a30
 #define WRECKS_DRAW_CALL_RVA 0x2b6e88
 #define WRECKS_DRAW_RVA 0x2d1270
 #define WRECK_MATRIX_CALL_RVA 0x2d1716
@@ -302,6 +300,15 @@
 #define PLANK_DRAW_RVA 0x2b7ce0
 #define HOOK_CALL_RVA 0x4e1ead
 #define HOOK_DRAW_RVA 0x4e5810
+// The markers of a formation being placed: soldiers, facing arrows and artillery.
+#define MARKERS_DRAW_CALL_RVA 0x10efea4
+#define MARKERS_DRAW_RVA 0x10ef9d0
+#define FORMATION_SOLDIERS_CALL_RVA 0x2b5df6
+#define SOLDIER_MARKERS_CALL_RVA 0x10efa09
+#define SOLDIER_MARKERS_DRAW_RVA 0x2b6210
+#define SOLDIER_MARKERS_UNIT 0xc
+#define MARKER_POSITION_CALL_RVA 0x2b6247
+#define MARKER_POSITION_RVA 0x399f80
 // A ship: its hull's matrix, then its crew's props' and sails' own.
 #define SHIP_CALL_RVA 0x2d24c6
 #define SHIP_DRAW_RVA 0x2c4d50
@@ -457,11 +464,13 @@ typedef void(__attribute__((thiscall)) *ProjectileDrawFn)(BYTE *view, DWORD mode
 typedef void(__attribute__((thiscall)) *CarriageDrawFn)(BYTE *system, DWORD model, const float *world, BYTE *cull, BYTE *values);
 typedef void(__attribute__((thiscall)) *ShellDrawFn)(BYTE *display, BYTE *system, DWORD *shell, float time);
 typedef void(__attribute__((thiscall)) *BuildingDrawFn)(BYTE *display, BYTE *building, BYTE *system, BYTE *effects, BYTE *cull);
-typedef BYTE(__attribute__((thiscall)) *LeavingCharacterFn)(BYTE *character, DWORD a1);
 typedef void(__attribute__((thiscall)) *DisplayDrawFn)(BYTE *display);
 typedef float *(__attribute__((thiscall)) *WreckMatrixFn)(BYTE *wreck, float *out);
 typedef float *(__attribute__((thiscall)) *TorpedoMatrixFn)(BYTE *torpedo, float *out, float time);
 typedef void(__attribute__((thiscall)) *BrokenPartDrawFn)(BYTE *display, BYTE *part, DWORD parallel);
+typedef void(__attribute__((thiscall)) *MarkersDrawFn)(BYTE *markers, BYTE *display, DWORD flag);
+typedef void(__attribute__((thiscall)) *MarkerDrawFn)(BYTE *display, BYTE *marker);
+typedef float *(__attribute__((thiscall)) *MarkerPositionFn)(BYTE *marker, float *out);
 typedef void(__attribute__((thiscall)) *ShipDrawFn)(BYTE *display, BYTE *ship, DWORD a2, DWORD parallel);
 typedef float *(__attribute__((thiscall)) *QuaternionMatrixFn)(float *out, const float *quaternion, const float *position);
 typedef BYTE(__attribute__((thiscall)) *TraderDrawFn)(BYTE *display, BYTE *model, float size, float distance, float time, BYTE *segment, BYTE *shroud);
@@ -582,13 +591,15 @@ static const BYTE projectile_draw_call[] = {0xe8, 0x91, 0x00, 0x00, 0x00};
 static const BYTE trader_ship_call[] = {0xe8, 0xd5, 0x8e, 0x00, 0x00}, trader_villager_call[] = {0xe8, 0xe1, 0x8d, 0x00, 0x00},
                   trader_cart_call[] = {0xe8, 0x94, 0x8d, 0x00, 0x00};
 static const BYTE carriage_far_call[] = {0xe8, 0xd2, 0xf5, 0xff, 0xff}, carriage_call[] = {0xe8, 0xcf, 0xf3, 0xff, 0xff};
-static const BYTE shell_call[] = {0xe8, 0x6b, 0x37, 0x00, 0x00}, leaving_character_call[] = {0xe8, 0xf1, 0x11, 0xd2, 0xff};
+static const BYTE shell_call[] = {0xe8, 0x6b, 0x37, 0x00, 0x00};
 static const BYTE batch_gun_world_call[] = {0xe8, 0x97, 0x7b, 0x25, 0x00};
 static const BYTE rigid_format_prologue[] = {0x56, 0x8b, 0xf1, 0x6a, 0x06}, building_draw_prologue[] = {0x83, 0xec, 0x48, 0x53, 0x55};
 static const BYTE building_cached_draw[] = {0x8b, 0xd4, 0x89, 0x02, 0xff, 0xd6, 0x83, 0x7d, 0x0c, 0x00};
 static const BYTE wrecks_draw_call[] = {0xe8, 0xe3, 0xa3, 0x01, 0x00}, wreck_matrix_call[] = {0xe8, 0x85, 0x11, 0x07, 0x00};
 static const BYTE torpedoes_draw_call[] = {0xe8, 0x9c, 0xd8, 0x00, 0x00}, torpedo_matrix_call[] = {0xe8, 0xec, 0xd5, 0x07, 0x00};
 static const BYTE broken_part_call[] = {0xe8, 0x7f, 0xf8, 0x00, 0x00}, plank_call[] = {0xe8, 0xba, 0x7e, 0x00, 0x00}, hook_call[] = {0xe8, 0x5e, 0x39, 0x00, 0x00};
+static const BYTE markers_draw_call[] = {0xe8, 0x27, 0xfb, 0xff, 0xff}, formation_soldiers_call[] = {0xe8, 0x15, 0x04, 0x00, 0x00},
+                  soldier_markers_call[] = {0xe8, 0x02, 0x68, 0x1c, 0xff}, marker_position_call[] = {0xe8, 0x34, 0x3d, 0x0e, 0x00};
 static const BYTE ship_call[] = {0xe8, 0x85, 0x28, 0xff, 0xff}, ship_matrix_call[] = {0xe8, 0x57, 0xce, 0x07, 0x01},
                   ship_crew_matrix_call[] = {0xe8, 0x0a, 0x68, 0x07, 0x01};
 static const BYTE sail_shader_call[] = {0xe8, 0x57, 0xb5, 0xff, 0xff}, sail_symbol_shader_call[] = {0xe8, 0x2b, 0xba, 0xff, 0xff};
@@ -1471,13 +1482,6 @@ static void __attribute__((thiscall)) campaign_model_hook(BYTE *model, DWORD a1,
     if (context) context->active = FALSE;
 }
 
-static BYTE __attribute__((thiscall)) leaving_character(BYTE *character, DWORD a1) {
-    TrackerContext *context = open_campaign_object(character);
-    BYTE drawn = ((LeavingCharacterFn)(engine + LEAVING_CHARACTER_DRAW_RVA))(character, a1);
-    if (context) context->active = FALSE;
-    return drawn;
-}
-
 static void record_tracker(BYTE *tracker) {
     if (batch_recorded < BATCH_SOLDIERS) batch_trackers[batch_recorded] = tracker;
     batch_recorded++;
@@ -2012,6 +2016,26 @@ static void __attribute__((thiscall)) torpedoes_draw(BYTE *display) {
     open_model(NULL);
 }
 
+// The engine makes the markers again every frame, so each goes by what it stands for: a soldier by the unit and their place
+// in it, and the formation's facing arrows, which come first, by the list.
+static BYTE *soldier_marked;
+
+static void __attribute__((thiscall)) markers_draw(BYTE *markers, BYTE *display, DWORD flag) {
+    open_model(markers);
+    ((MarkersDrawFn)(engine + MARKERS_DRAW_RVA))(markers, display, flag);
+    open_model(NULL);
+}
+
+static void __attribute__((thiscall)) soldier_markers_draw(BYTE *display, BYTE *group) {
+    soldier_marked = *(BYTE **)(group + SOLDIER_MARKERS_UNIT);
+    ((MarkerDrawFn)(engine + SOLDIER_MARKERS_DRAW_RVA))(display, group);
+}
+
+static float *__attribute__((thiscall)) marker_position(BYTE *marker, float *out) {
+    open_model(soldier_marked++);
+    return ((MarkerPositionFn)(engine + MARKER_POSITION_RVA))(marker, out);
+}
+
 BYTE __attribute__((fastcall, used)) trader_draw(BYTE *display, BYTE *trader, BYTE *model, float size, float distance, float time, BYTE *segment,
                                                  BYTE *shroud) __asm__("_trader_draw");
 BYTE __attribute__((fastcall)) trader_draw(BYTE *display, BYTE *trader, BYTE *model, float size, float distance, float time, BYTE *segment,
@@ -2516,7 +2540,6 @@ static const char *install_units(void) {
     if (!error) error = patch_call(CARRIAGE_FAR_CALL_RVA, carriage_far_call, (void *)carriage_draw_stub);
     if (!error) error = patch_call(CARRIAGE_CALL_RVA, carriage_call, (void *)carriage_draw_stub);
     if (!error) error = patch_call(SHELL_CALL_RVA, shell_call, (void *)shell_draw);
-    if (!error) error = patch_call(LEAVING_CHARACTER_CALL_RVA, leaving_character_call, (void *)leaving_character);
     if (!error)
         error = api->hook(engine + BUILDING_DRAW_RVA, building_draw_prologue, sizeof building_draw_prologue, (const void *)building_draw,
                           (void **)&original_building_draw);
@@ -2536,6 +2559,10 @@ static const char *install_units(void) {
     if (!error) error = patch_call(BROKEN_PART_CALL_RVA, broken_part_call, (void *)broken_part_draw);
     if (!error) error = patch_call(PLANK_CALL_RVA, plank_call, (void *)plank_draw);
     if (!error) error = patch_call(HOOK_CALL_RVA, hook_call, (void *)grapple_hook_draw);
+    if (!error) error = patch_call(MARKERS_DRAW_CALL_RVA, markers_draw_call, (void *)markers_draw);
+    if (!error) error = patch_call(FORMATION_SOLDIERS_CALL_RVA, formation_soldiers_call, (void *)soldier_markers_draw);
+    if (!error) error = patch_call(SOLDIER_MARKERS_CALL_RVA, soldier_markers_call, (void *)soldier_markers_draw);
+    if (!error) error = patch_call(MARKER_POSITION_CALL_RVA, marker_position_call, (void *)marker_position);
     if (!error) error = patch_call(SHIP_CALL_RVA, ship_call, (void *)ship_draw);
     if (!error) error = patch_call(SHIP_MATRIX_CALL_RVA, ship_matrix_call, (void *)ship_matrix);
     if (!error) error = patch_call(SHIP_CREW_MATRIX_CALL_RVA, ship_crew_matrix_call, (void *)ship_matrix);
